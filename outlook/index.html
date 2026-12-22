@@ -1,0 +1,636 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>월간·연간 전력수요 전망</title>
+<meta name="claude:search" content="전력수요 월간 전망과 연간 주별 전망에 들어갈 분석 결과를 만드는 도구. 자료를 올리면 주차별 최대전력과 월평균 전력을 여러 모형(Reg-ARIMA, NNAR, 랜덤 포레스트, XGBoost, 혼합 모형)과 과거 기온 시나리오로 예측하고, 최근 5개년 실적 표와 월별·연도별 추이, 기온 민감도, 최대수요 발생시각 변화를 보여준다. 남색 머리띠와 자홍색 강조의 보고서형 화면.">
+<link rel="manifest" href="../manifest.webmanifest">
+<link rel="icon" href="../icons/icon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700&family=Red+Hat+Text:wght@400;500;700&family=Noto+Sans+KR:wght@400;500;700&display=swap">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#070f26);--panel:light-dark(#f4f5f9,#0e1a3d);--ink:light-dark(#0b1f4b,#e9edf8);--mute:light-dark(#56617d,#9ba6c4);
+--line:light-dark(#d9dde8,#22305a);--faint:light-dark(#b9c0d3,#3a4876);--band:light-dark(#0b1f4b,#0e1a3d);--acc:light-dark(#e0115f,#ff4a8b);--warm:light-dark(#f08a24,#ffab52);--cool:light-dark(#2f6fd6,#6fa3ff)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Red Hat Text","Noto Sans KR",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3,.num{font-family:"Red Hat Display","Noto Sans KR",system-ui,sans-serif;font-weight:700}
+h1{font-size:clamp(32px,5vw,48px);line-height:1.05;margin:0 0 10px}
+h2{font-size:clamp(22px,2.6vw,30px);line-height:1.15;margin:0 0 6px}
+h3{font-size:17px;margin:0 0 6px}
+p{margin:0}
+.band{padding:clamp(24px,3.5vw,48px) max(5vw,16px)}
+.in{max-width:1240px;margin:0 auto}
+header{background:var(--band);color:#fff}
+header p{color:#c9d2ec;max-width:70ch}
+#dstat{margin-top:12px;font-size:14px;color:#9fb0dd}
+nav{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);padding:0 max(5vw,16px)}
+nav .in{display:flex;gap:4px;overflow-x:auto}
+nav a{flex:none;padding:12px 10px;color:var(--ink);text-decoration:none;font-size:15px;font-weight:500}
+nav a:hover{color:var(--acc)}
+@media(max-width:900px){nav{position:static}}
+.lede{color:var(--mute);max-width:72ch;margin-bottom:16px}
+.ctl{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px 14px;margin-bottom:14px}
+label{display:block;font-size:13px;color:var(--mute);margin-bottom:4px;font-weight:500}
+input,select,button,textarea{font:inherit;font-size:16px;color:var(--ink)}
+input[type=month],input[type=number],input[type=text],select,textarea{width:100%;min-height:44px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+textarea{min-height:90px;font-size:15px}
+input[type=file]{font-size:14px;max-width:100%;min-height:44px}
+.chk{display:flex;align-items:center;gap:8px;min-height:44px;font-size:15px;color:var(--ink);margin:0}
+.chk input{width:20px;height:20px;accent-color:var(--acc)}
+button{min-height:44px;padding:8px 16px;border:1px solid var(--line);border-radius:999px;background:var(--bg);cursor:pointer}
+button.pri{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:700}
+button[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:var(--bg)}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.tog{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.card{background:var(--panel);border-radius:14px;padding:clamp(14px,2vw,22px)}
+.main{display:grid;grid-template-columns:minmax(0,2.3fr) minmax(0,1fr);gap:20px}
+@media(max-width:860px){.main{grid-template-columns:minmax(0,1fr)}}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr));gap:20px;margin-top:20px}
+svg{display:block;width:100%;overflow:visible}
+svg text{font:12px "Red Hat Text","Noto Sans KR",sans-serif;fill:var(--mute)}
+svg .lab{fill:var(--ink);font-weight:700}
+#wkc{height:clamp(260px,34vw,380px)}
+#pathc,#yrc{height:clamp(240px,30vw,340px)}
+#annc{height:clamp(220px,28vw,300px)}
+#scc{height:150px}
+.ro{display:flex;flex-direction:column;gap:16px}
+.ro .k{font-size:13px;color:var(--mute)}
+.ro .num{font-size:clamp(40px,4.8vw,56px);line-height:1;color:var(--acc)}
+.ro .v{font-size:21px;font-weight:700;line-height:1.25}
+.ro .s{font-size:14px;color:var(--mute)}
+#lead{font-size:16px;line-height:1.5;border-top:1px solid var(--line);padding-top:12px}
+.prog{height:6px;background:var(--line);border-radius:3px;overflow:hidden;margin-top:10px}
+.prog i{display:block;height:100%;width:0;background:var(--acc);transition:width .2s}
+#pmsg{font-size:14px;color:var(--mute);margin-top:6px;min-height:1.5em}
+.err{color:var(--acc);font-weight:700}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px;margin-top:10px}
+th,td{padding:7px 9px;border-bottom:1px solid var(--line);text-align:end;white-space:nowrap}
+th:first-child,td:first-child{text-align:start}
+th{font-size:13px;color:var(--mute);font-weight:500}
+td.f,th.f{color:var(--acc);font-weight:700}
+.yoy{font-size:13px;color:var(--mute);font-weight:400}
+.bars{display:grid;gap:8px;margin-top:10px}
+.bar{display:grid;grid-template-columns:11em minmax(0,1fr) 4em;gap:10px;align-items:center;font-size:15px}
+.bar i{display:block;height:20px;border-radius:4px;background:var(--faint)}
+.bar.m i{background:var(--acc)}
+.bar b{text-align:end;font-family:"Red Hat Display",sans-serif}
+@media(max-width:520px){.bar{grid-template-columns:8em minmax(0,1fr) 3.6em;font-size:14px}}
+.hd{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap}
+.note{font-size:14px;color:var(--mute);margin-top:8px}
+ul.notes{margin:8px 0 0;padding-left:1.2em}
+ul.notes li{margin:4px 0}
+.heat{display:grid;gap:2px;margin-top:10px;font-size:12px}
+.heat span{display:flex;align-items:center;justify-content:center;min-height:28px;border-radius:3px}
+.heat .h{background:none;color:var(--mute)}
+.lg{display:flex;flex-wrap:wrap;gap:12px;font-size:13px;color:var(--mute);margin-top:8px}
+.lg i{display:inline-block;width:12px;height:12px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+.map{margin-top:14px;border-top:1px solid var(--line);padding-top:12px}
+.map td select{min-height:40px;font-size:15px;padding:4px 8px;width:auto;min-width:11em}
+.map td.smp{color:var(--mute);font-size:13px;text-align:start;max-width:18em;overflow:hidden;text-overflow:ellipsis}
+.drop{border:2px dashed var(--faint);border-radius:12px;padding:18px;text-align:center}
+.drop.on{border-color:var(--acc)}
+.wt{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin-top:8px}
+dl.fmt{display:grid;grid-template-columns:minmax(0,12em) minmax(0,1fr);gap:6px 14px;margin:10px 0 0}
+dl.fmt dt{font-weight:700}dl.fmt dd{margin:0;color:var(--mute)}
+@media(max-width:600px){dl.fmt{grid-template-columns:minmax(0,1fr)}dl.fmt dd{margin-bottom:6px}}
+pre{background:var(--panel);padding:12px;border-radius:8px;font-size:13px;overflow-x:auto}
+.mods{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:14px;margin-top:12px}
+.mods p{font-size:15px;color:var(--mute)}
+.ter0{color:var(--cool)}.ter2{color:var(--warm)}
+footer{background:var(--band);color:#c9d2ec;font-size:14px}
+footer a{color:#fff}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute)}.stack td:empty{display:none}}
+@media(prefers-reduced-motion:reduce){.prog i{transition:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<header class="band"><div class="in">
+<h1>월간·연간 전력수요 전망</h1>
+<p>주차별 최대전력과 월평균 전력을 6개 모형과 과거 30년 기온 시나리오로 예측하고, 월간 전망 보고서의 표(최근 5개년 실적, 주별 최대전력, 모형별 월평균)와 과거 추이 분석을 만듭니다.</p>
+<p id="xlink" hidden style="margin-top:10px"><a href="../" style="color:#fff;font-weight:700">← 시간별 예측모형 연구 앱</a></p><script>if(!self.claude)document.getElementById('xlink').hidden=false</script>
+<p id="dstat">자료를 불러오는 중…</p>
+</div></header>
+<nav><div class="in">
+<a href="#result">전망 결과</a><a href="#weekly">주별 전망</a><a href="#weather">기상 시나리오</a><a href="#trend">과거 추이</a><a href="#annual">연간 전망</a><a href="#valid">모형 검증</a><a href="#data">자료 입력</a><a href="#method">방법</a>
+</div></nav>
+
+<section class="band" id="result"><div class="in">
+<div class="ctl">
+ <div><label for="tm">전망 대상월</label><input type="month" id="tm"></div>
+ <div><label for="base">예측 기준</label><select id="base"><option value="mkt">시장수요로 예측</option><option value="tot">총수요로 예측 후 BTM 차감</option></select></div>
+ <div><label for="qPeak">동·하계 최대 분위(%)</label><input type="number" id="qPeak" min="50" max="95" step="5" value="70"></div>
+ <div><label for="qBase">그 밖의 달 분위(%)</label><input type="number" id="qBase" min="30" max="90" step="5" value="50"></div>
+ <div><label for="ty">학습 기간(년)</label><select id="ty"><option>3</option><option>4</option><option selected>5</option><option>6</option><option>8</option></select></div>
+ <div><label for="ns">기온 시나리오(년)</label><select id="ns"><option>10</option><option>20</option><option selected>30</option></select></div>
+</div>
+<div class="row">
+ <div class="tog" id="mtog" aria-label="사용 모형"></div>
+ <label class="chk" for="warm"><input type="checkbox" id="warm" checked>기후 추세 보정</label>
+ <button class="pri" id="go">전망 계산</button>
+</div>
+<div class="prog"><i id="pbar"></i></div><p id="pmsg"></p>
+
+<div class="main" style="margin-top:14px">
+ <div class="card">
+  <div class="hd"><h2 id="wkt">주별 최대전력 전망</h2><select id="disp" aria-label="표시 계열" style="width:auto"><option value="mkt">시장수요</option><option value="tot">총수요</option></select></div>
+  <svg id="wkc" role="img" aria-label="주별 최대전력 전망 막대"></svg>
+  <div class="lg"><span><i style="background:var(--acc)"></i>대상월 전망</span><span><i style="background:var(--ink)"></i>다음 달 전망</span><span><i style="background:var(--faint)"></i>10~90% 범위</span><span><i style="background:var(--warm);border-radius:50%"></i>전년 같은 주 실적</span></div>
+ </div>
+ <div class="card ro">
+  <div><div class="k" id="k1">월 최대전력</div><div class="num" id="v1">–</div><div class="s" id="s1"></div></div>
+  <div><div class="k">월평균 전력</div><div class="v" id="v2">–</div><div class="s" id="s2"></div></div>
+  <div><div class="k">다음 달</div><div class="v" id="v3">–</div><div class="s" id="s3"></div></div>
+  <p id="lead"></p>
+ </div>
+</div>
+
+<div class="two">
+ <div class="card">
+  <div class="hd"><h3 id="t5t">최근 5개년 실적 및 전망</h3><button id="c5">표 복사</button></div>
+  <div class="scroll"><table id="t5"></table></div>
+  <ul class="notes" id="notes"></ul>
+ </div>
+ <div class="card">
+  <div class="hd"><h3>월평균 수요 모형별 전망</h3><button id="cm">표 복사</button></div>
+  <div class="bars" id="mbars"></div>
+  <div class="ctl" style="margin:14px 0 0">
+   <div><label for="self1" id="self1l">거래소 SELF 결과(대상월, GW)</label><input type="number" id="self1" step="0.1" placeholder="입력 시 평균에 포함"></div>
+   <div><label for="self2" id="self2l">거래소 SELF 결과(다음 달, GW)</label><input type="number" id="self2" step="0.1" placeholder="입력 시 평균에 포함"></div>
+  </div>
+  <p class="note">월평균 전망은 사용 모형과 입력한 외부 결과의 단순 평균입니다. 최대전력은 모형별 일별 예측을 평균한 뒤 시나리오 분위로 정합니다.</p>
+ </div>
+</div>
+</div></section>
+
+<section class="band" id="weekly" style="background:var(--panel)"><div class="in">
+<h2>주별 최대전력 전망표</h2>
+<p class="lede">주는 일요일부터 토요일까지이며, 목요일이 속한 달의 주로 셉니다. 전망값은 위에서 고른 분위, 범위는 기온 시나리오 10~90%입니다.</p>
+<div class="hd"><span></span><button id="cw">표 복사</button></div>
+<div class="scroll"><table id="tw"></table></div>
+<div class="card" style="margin-top:20px;background:var(--bg)">
+ <h3>일별 최대전력: 최근 실적과 전망 경로</h3>
+ <svg id="pathc" role="img" aria-label="일별 최대전력 실적과 전망"></svg>
+ <div class="lg"><span><i style="background:var(--ink)"></i>실적</span><span><i style="background:var(--acc)"></i>앙상블 전망(시나리오 가중 평균)</span><span><i style="background:var(--faint)"></i>10~90% 범위</span></div>
+</div>
+</div></section>
+
+<section class="band" id="weather"><div class="in">
+<h2>기상 시나리오</h2>
+<p class="lede">과거 해의 같은 날짜 기온을 미래에 그대로 놓아 시나리오를 만들고, 기상청 1·3개월 전망의 낮음·비슷·높음 확률로 시나리오에 가중치를 줍니다. 해마다 기온이 오른 만큼은 추세로 보정합니다.</p>
+<div class="two" style="margin-top:0">
+ <div class="card">
+  <h3 id="kt1">대상월 기온 전망 확률(%)</h3>
+  <div class="ctl" style="grid-template-columns:repeat(3,minmax(0,1fr));margin:0"><div><label for="k1l">낮음</label><input type="number" id="k1l" value="20" min="0" max="100"></div><div><label for="k1n">비슷</label><input type="number" id="k1n" value="40" min="0" max="100"></div><div><label for="k1h">높음</label><input type="number" id="k1h" value="40" min="0" max="100"></div></div>
+  <h3 id="kt2" style="margin-top:12px">다음 달 기온 전망 확률(%)</h3>
+  <div class="ctl" style="grid-template-columns:repeat(3,minmax(0,1fr));margin:0"><div><label for="k2l">낮음</label><input type="number" id="k2l" value="20" min="0" max="100"></div><div><label for="k2n">비슷</label><input type="number" id="k2n" value="50" min="0" max="100"></div><div><label for="k2h">높음</label><input type="number" id="k2h" value="30" min="0" max="100"></div></div>
+  <p class="note" id="warmn"></p>
+ </div>
+ <div class="card">
+  <h3 id="sct">시나리오별 대상월 평균기온</h3>
+  <svg id="scc" role="img" aria-label="시나리오 연도별 월평균기온 분포"></svg>
+  <div class="lg"><span><i style="background:var(--cool)"></i>낮음</span><span><i style="background:var(--faint)"></i>비슷</span><span><i style="background:var(--warm)"></i>높음</span><span>점 크기 = 가중치</span></div>
+  <p class="note" id="scn"></p>
+ </div>
+</div>
+</div></section>
+
+<section class="band" id="trend" style="background:var(--panel)"><div class="in">
+<h2 id="trt">과거 전력수요 추이</h2>
+<p class="lede">실적 자료의 월별·연도별 흐름, 기온 민감도, 최대수요가 나타나는 시각의 변화를 봅니다.</p>
+<div class="card" style="background:var(--bg)">
+ <div class="hd"><h3 id="yrt">월별 최대전력 연도별 추이</h3><div class="tog"><button id="ym" aria-pressed="true">최대</button><button id="ya" aria-pressed="false">평균</button></div></div>
+ <svg id="yrc" role="img" aria-label="연도별 월 최대전력 선 그래프"></svg>
+ <div class="lg" id="yrl"></div>
+</div>
+<div class="two">
+ <div class="card" style="background:var(--bg)"><div class="hd"><h3>연도별 연최대·연평균</h3><button id="cy">표 복사</button></div><div class="scroll"><table id="ty2"></table></div></div>
+ <div class="card" style="background:var(--bg)"><h3>기온 민감도(평일 일최대, GW/°C)</h3><p class="note">동계는 기온 1°C 하락, 하계는 1°C 상승 때 일최대전력 변화. 3일 가중 기온(0.6·0.3·0.1) 기준.</p><div class="bars" id="sens"></div></div>
+</div>
+<div class="card" style="background:var(--bg);margin-top:20px">
+ <h3>월 최대수요 발생시각</h3>
+ <p class="note">칸의 숫자는 그 달 최대수요가 나타난 시(시간 끝 표기, 11시 = 10~11시). 시간별 자료나 발생시각이 있을 때만 표시합니다.</p>
+ <div class="scroll"><div class="heat" id="heat"></div></div>
+ <div class="lg"><span><i style="background:var(--cool)"></i>오전(9~12시)</span><span><i style="background:var(--faint)"></i>낮(13~16시)</span><span><i style="background:var(--acc)"></i>저녁(17~21시)</span></div>
+</div>
+</div></section>
+
+<section class="band" id="annual"><div class="in">
+<h2 id="ant">연중 주별 수요예측</h2>
+<p class="lede">다음 2개 연도의 월 전력량, 월 최대, 주별 최대를 같은 모형과 기온 시나리오(동일 가중)로 냅니다. 수요 수준은 최근 1년 평균에서 출발해 연 증가율(GDP 성장률 × 탄력성)로 늘립니다.</p>
+<div class="ctl">
+ <div><label for="g0" id="g0l">GDP 성장률 올해(%)</label><input type="number" id="g0" step="0.1" value="3.2"></div>
+ <div><label for="g1" id="g1l">GDP 성장률 1년차(%)</label><input type="number" id="g1" step="0.1" value="2.2"></div>
+ <div><label for="g2" id="g2l">GDP 성장률 2년차(%)</label><input type="number" id="g2" step="0.1" value="1.4"></div>
+ <div><label for="el">수요 탄력성</label><input type="number" id="el" step="0.05" value="0.5"></div>
+ <div><label for="btm">BTM 태양광 증가율(%/년)</label><input type="number" id="btm" step="1" value="8"></div>
+</div>
+<p class="note" id="grn"></p>
+<div class="card" style="margin-top:14px"><h3>월 최대전력: 최근 2년 실적과 2개년 전망</h3><svg id="annc" role="img" aria-label="월 최대전력 실적과 연간 전망"></svg>
+ <div class="lg"><span><i style="background:var(--faint)"></i>실적</span><span><i style="background:var(--acc)"></i>전망</span></div></div>
+<div class="hd" style="margin-top:14px"><span></span><button id="ca">표 복사</button></div>
+<div class="scroll"><table id="ta"></table></div>
+</div></section>
+
+<section class="band" id="valid" style="background:var(--panel)"><div class="in">
+<h2>모형 검증</h2>
+<p class="lede">지난 몇 달을 각 달 시작 며칠 전 시점에서 다시 예측해 실제와 비교합니다. 기온은 실측을 써서 모형 자체의 오차만 봅니다(사후 검증).</p>
+<div class="row"><div style="width:9em"><label for="btk">검증 개월 수</label><select id="btk"><option>3</option><option selected>6</option><option>12</option></select></div><div style="width:9em"><label for="btg">예측 시점(달 시작 전 일)</label><input type="number" id="btg" value="10" min="1" max="40"></div><button id="bt" style="align-self:flex-end">검증 실행</button></div>
+<div class="prog"><i id="bbar"></i></div><p id="bmsg"></p>
+<div class="scroll"><table id="tb"></table></div>
+<div class="scroll"><table id="tb2"></table></div>
+</div></section>
+
+<section class="band" id="data"><div class="in">
+<h2>자료 입력</h2>
+<p class="lede">CSV, TSV, 엑셀 파일을 여러 개 함께 올리면 날짜로 합칩니다. 시간별 자료는 일평균·일최대·발생시각으로, 여러 도시 기온은 가중 평균으로 바꿉니다. 열의 역할은 이름으로 추정하니 틀리면 고쳐 주세요.</p>
+<div class="drop" id="drop"><p>파일을 여기에 끌어 놓거나 고르세요</p><input type="file" id="files" multiple accept=".csv,.tsv,.txt,.xlsx,.xls"></div>
+<div id="maps"></div>
+<div id="wbox" hidden><h3 style="margin-top:14px">도시별 기온 가중치</h3><p class="note">비워 두면 1(동일 가중). 지역 수요 비중 등으로 바꿀 수 있습니다.</p><div class="wt" id="wts"></div></div>
+<div class="row" style="margin-top:14px"><button class="pri" id="apply" disabled>이 자료로 바꾸기</button><button id="smp">합성 표본으로 되돌리기</button></div>
+<p id="mlog" class="note"></p>
+<div class="two">
+ <div class="card"><h3>공휴일 추가·제외</h3><p class="note">한 줄에 하나: <code>2027-05-03 임시공휴일</code> 은 추가, <code>-2027-05-03</code> 은 제외. 2000~2030년 법정 공휴일·대체휴일·선거일은 이미 들어 있습니다.</p><textarea id="holx" aria-label="공휴일 추가 제외 목록"></textarea></div>
+ <div class="card"><h3>보내 주실 자료 형식</h3>
+ <dl class="fmt">
+  <dt>수요(필수)</dt><dd>시간별 시장수요(MW) 또는 일최대·일평균. 데이터포털 <code>날짜, 1시 … 24시</code> 형식도 그대로 됩니다. 총수요가 있으면 열을 하나 더.</dd>
+  <dt>기온(필수)</dt><dd>8개 도시 시간별 또는 일별 기온. 기상자료개방포털 ASOS 파일(<code>지점명, 일시, 기온</code>)을 그대로 올려도 됩니다. 시나리오용으로 30년치면 가장 좋습니다.</dd>
+  <dt>습도·풍속(선택)</dt><dd>체감온도 Reg-ARIMA에 씁니다. 없으면 기온으로 대신합니다.</dd>
+  <dt>발생시각(선택)</dt><dd>일별 자료일 때 최대수요 발생시각.</dd>
+  <dt>미래 기온(선택)</dt><dd>마지막 실적 뒤 날짜의 기온(예보)이 있으면 그 날은 시나리오 대신 씁니다.</dd>
+ </dl>
+ <pre>날짜,시장수요_MW,총수요_MW,서울,부산,대구,…
+2025-01-01 01:00,68210,69020,-3.1,2.4,-0.8,…</pre>
+ </div>
+</div>
+</div></section>
+
+<section class="band" id="method" style="background:var(--panel)"><div class="in">
+<h2>방법</h2>
+<p class="lede">모든 모형은 일 단위로 학습합니다. 목표는 일평균·일최대를 수요 수준(최근 365일 평균, 1년 매듭 보간)으로 나눈 비율이고, 예측 비율에 미래 수준을 곱해 GW로 되돌립니다.</p>
+<div class="mods" id="mods"></div>
+</div></section>
+
+<footer class="band"><div class="in">
+<p>공휴일: python <code>holidays</code> 패키지(KR) 기준 2000~2030년. 체감온도: 기상청 겨울철(바람냉각)·여름철(습구온도) 산출식. 표본 자료는 합성값이며 실제 전력거래소 실적이 아닙니다. 모든 계산은 이 브라우저 안에서 이루어지고 자료는 밖으로 보내지 않습니다.</p>
+</div></footer>
+
+<script src="models.js"></script>
+<script src="holidays.js"></script>
+<script src="data.js"></script>
+<script>
+{
+const $=i=>document.getElementById(i);
+const NAMES=['기온 고려 Reg-ARIMA','체감온도 고려 Reg-ARIMA','NNAR','Random Forest','XGBoost','시계열+RF Hybrid'];
+const DESC=['일평균·일최대 비율을 요일·공휴일·설추석·징검다리·하계경부하·연말 더미, 연 주기 조화항, 3일 가중 기온의 난방도(16°C 아래)·냉방도(21°C 위)와 제곱항, 휴일×기온 교호항으로 회귀하고 오차는 AR(2)로 이어 붙입니다.',
+'같은 회귀식에서 기온 대신 체감온도를 씁니다. 겨울은 바람냉각 공식, 5~9월은 습도를 넣은 여름철 공식. 습도·풍속이 없으면 기온과 같아집니다.',
+'어제·그제·1주 전·1년 전 비율과 달력·기온을 넣는 은닉층 12개 신경망 3개의 평균(R forecast::nnetar 방식). 미래는 자기 예측을 다시 넣어 이어 갑니다.',
+'연중 위치, 요일, 휴일 종류, 3일 가중 기온, 최고·최저기온, 전날 기온으로 나무 60개를 키웁니다. 각 나무는 부트스트랩 표본과 분할마다 무작위 특징 4개.',
+'같은 특징으로 2차 근사 그래디언트 부스팅: 220회, 깊이 4, 학습률 0.06, L2 1, 64구간 히스토그램 분할.',
+'요일·휴일·조화항 선형회귀로 달력 패턴을 먼저 빼고, 남은 잔차를 기온·연중 위치 랜덤 포레스트로 설명합니다.'];
+const PEAK=[12,1,2,7,8];
+let DS=null,R=null,BT=null,specs=[],yMode='max',runId=0;const W={run:null,bt:null},pend={run:{},bt:{}};
+const f1=v=>isFinite(v)?v.toFixed(1):'–';
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+const yo=(a,b)=>isFinite(a)&&isFinite(b)&&b?(a/b-1)*100:NaN;
+const fy=v=>isFinite(v)?`${v.toFixed(1)}%`:'–';
+const mlab=mk=>`${+mk.slice(5,7)}월`,ylab=mk=>`'${mk.slice(2,4)}.${mk.slice(5,7)}`;
+const addM=(mk,k)=>{let y=+mk.slice(0,4),m=+mk.slice(5,7)+k;while(m>12){m-=12;y++}while(m<1){m+=12;y--}return`${y}-${String(m).padStart(2,'0')}`};
+const D=864e5,ds=DATA.ds,dn=DATA.dn,dow=n=>((n+4)%7+7)%7;
+
+// ---------- 자료 보관 ----------
+function save(){try{localStorage.setItem('outlook-data-v1',JSON.stringify(DS))}catch{}}
+function load(){try{const s=localStorage.getItem('outlook-data-v1');if(s){const o=JSON.parse(s);const fix=a=>a.forEach(r=>{for(const k in r)if(r[k]===null)r[k]=NaN});fix(o.days);fix(o.temps);return o}}catch{}return null}
+function useData(o,keep){
+  DS=o;if(!keep)save();
+  const f=DS.days,first=f[0]?.d,last=f[f.length-1]?.d,t=DS.temps;
+  $('dstat').textContent=`${DS.label}${DS.label==='합성 표본'?' (실제 실적 아님)':''} · 수요 ${first}~${last} (${f.length.toLocaleString()}일) · 기온 ${t[0]?.d||'없음'}~${t[t.length-1]?.d||''} · ${DS.hasTot?'시장·총수요':'시장수요'}${DS.hasHum||DS.hasWind?' · 습도·풍속':''}`;
+  $('base').querySelector('[value=tot]').disabled=!DS.hasTot;if(!DS.hasTot)$('base').value='mkt';
+  $('disp').querySelector('[value=tot]').disabled=!DS.hasTot;if(!DS.hasTot)$('disp').value='mkt';
+  const lm=last.slice(0,7);$('tm').min=lm;
+  if(!$('tm').value||$('tm').value<lm)$('tm').value=addM(lm,1);
+  R=null;BT=null;$('tb').innerHTML='';$('tb2').innerHTML='';
+  labels();trend();schedule(0);
+}
+
+// ---------- 실적 집계 ----------
+const F=()=>{const b=$('disp').value==='tot'&&DS.hasTot?'t':'m';return{A:b+'A',X:b+'X',P:b+'Ph',name:b==='t'?'총수요':'시장수요'}};
+function monthly(f){
+  const out=new Map();
+  for(const r of DS.days){const mk=r.d.slice(0,7);let o=out.get(mk);if(!o)out.set(mk,o={s:0,c:0,x:-Infinity,xd:'',xh:-1});
+    if(isFinite(r[f.A])){o.s+=r[f.A];o.c++}if(isFinite(r[f.X])&&r[f.X]>o.x){o.x=r[f.X];o.xd=r.d;o.xh=r[f.P]}}
+  for(const[mk,o]of out){const y=+mk.slice(0,4),m=+mk.slice(5,7),nd=new Date(Date.UTC(y,m,0)).getUTCDate();o.avg=o.c?o.s/o.c:NaN;o.full=o.c>=nd-1;o.nd=nd}
+  return out;
+}
+const dayMap=()=>{const m=new Map();for(const r of DS.days)m.set(r.d,r);return m};
+function weeksOf(mk){const y=+mk.slice(0,4),m=+mk.slice(5,7),a=Math.round(Date.UTC(y,m-1,1)/D),b=Math.round(Date.UTC(y,m,0)/D);let t=a;while(dow(t)!==4)t++;const o=[];for(let i=1;t<=b;t+=7,i++)o.push({i,s:t-4,e:t+2});return o}
+const when=(d,h)=>`'${d.slice(2,4)}.${+d.slice(5,7)}.${+d.slice(8,10)}${h>=0?` ${h+1}시`:''}`;
+
+// ---------- 설정 → 워커 ----------
+function holList(){
+  const add=[],del=[];
+  for(const l of $('holx').value.split('\n')){const s=l.trim();if(!s)continue;const m=s.match(/^(-?)(\d{4}-\d{2}-\d{2})\s*(.*)$/);if(!m)continue;if(m[1])del.push(m[2]);else add.push({d:m[2],name:m[3]||'추가 휴일'})}
+  for(const[d,n]of Object.entries(DS.hols||{}))if(!self.KR_HOL[d])add.push({d,name:n});
+  return{add,del};
+}
+function cfg(){
+  const tm=$('tm').value,y=+tm.slice(0,4),base=$('base').value,bA=base==='tot'?'tA':'mA',bX=base==='tot'?'tX':'mX';
+  let cut=null;for(let i=DS.days.length-1;i>=0;i--){const r=DS.days[i];if(isFinite(r[bA])&&isFinite(r[bX])){cut=r.d;break}}
+  const el=+$('el').value||0,cy=+cut.slice(0,4),gr={};
+  gr[cy]=el*(+$('g0').value||0);gr[y===cy?cy+1:y]=el*(+$('g1').value||0);gr[(y===cy?cy+1:y)+1]=el*(+$('g2').value||0);
+  for(let k=cy+1;k<y;k++)if(gr[k]===undefined)gr[k]=gr[cy];
+  const yr1=y===cy?cy+1:y;
+  const kma={};kma[tm]=[$('k1l').value,$('k1n').value,$('k1h').value].map(Number);kma[addM(tm,1)]=[$('k2l').value,$('k2n').value,$('k2h').value].map(Number);
+  const h=holList();
+  return{cut,end:`${yr1+1}-12-31`,yr1,base,models:[...document.querySelectorAll('#mtog button')].filter(b=>b.getAttribute('aria-pressed')==='true').map(b=>+b.dataset.k),
+    trainYears:+$('ty').value,nScen:+$('ns').value,warmAdj:$('warm').checked,useFut:true,qPeak:+$('qPeak').value,qBase:+$('qBase').value,
+    kma,outMonths:[tm,addM(tm,1)],growth:gr,growthDefault:gr[yr1+1],btmG:+$('btm').value||0,holAdd:h.add,holDel:h.del,btK:+$('btk').value,btGap:+$('btg').value};
+}
+function payload(c){
+  const d=DS.days,bA=c.base==='tot'?'tA':'mA',bX=c.base==='tot'?'tX':'mX',t=DS.temps;
+  return{days:{n:d.map(r=>dn(r.d)),A:d.map(r=>r[bA]),X:d.map(r=>r[bX]),tA:d.map(r=>r.tA),tX:d.map(r=>r.tX),mA:d.map(r=>r.mA),mX:d.map(r=>r.mX)},
+    temps:{n:t.map(r=>dn(r.d)),a:t.map(r=>r.ta),x:t.map(r=>r.tx),i:t.map(r=>r.ti),h:t.map(r=>r.hu),w:t.map(r=>r.wi)},cfg:c};
+}
+function getWorker(k){if(!W[k]){W[k]=new Worker('engine.js');W[k].onmessage=e=>onMsg(k,e)}return W[k]}
+function stop(k){if(pend[k].id&&W[k]){W[k].terminate();W[k]=null}pend[k]={}}
+function onMsg(k,e){
+  const m=e.data,p=pend[k];
+  if(m.type==='prog'){if(p.bar){$(p.bar).style.width=(m.p*100).toFixed(0)+'%';$(p.msg).textContent=m.msg}return}
+  if(m.id!==p.id)return;pend[k]={};
+  if(m.type==='err'){$(p.msg).innerHTML=`<span class="err">${esc(m.msg)}</span>`;return}
+  p.cb&&p.cb(m.out);
+}
+let tmr=null;
+function schedule(ms){clearTimeout(tmr);tmr=setTimeout(go,ms??700)}
+function go(){
+  if(!DS)return;const c=cfg();
+  if(!c.models.length){$('pmsg').textContent='모형을 하나 이상 고르세요';return}
+  if($('tm').value.slice(0,7)<c.cut.slice(0,7)){$('pmsg').innerHTML='<span class="err">대상월은 실적 마지막 달 이후여야 합니다</span>';return}
+  stop('run');
+  const id=++runId,t0=performance.now();pend.run={id,bar:'pbar',msg:'pmsg',cb:out=>{R=Object.assign(out,{c});$('pmsg').textContent=`계산 ${((performance.now()-t0)/1000).toFixed(1)}초 · 실적 끝 ${c.cut} · 시나리오 ${out.S}개 · 학습 ${c.trainYears}년`;render()}};
+  $('pbar').style.width='0';getWorker('run').postMessage(Object.assign(payload(c),{cmd:'run',id}));
+}
+
+// ---------- 그리기 도우미 ----------
+function sv(id){const s=$(id),W=s.clientWidth||600,H=s.clientHeight||300;s.setAttribute('viewBox',`0 0 ${W} ${H}`);return{s,W,H}}
+function nice(lo,hi,n=5){const st=[1,2,2.5,5,10],r=(hi-lo)/n,p=Math.pow(10,Math.floor(Math.log10(r))),k=st.find(v=>v*p>=r)*p;const a=Math.floor(lo/k)*k,o=[];for(let v=a;v<=hi+1e-9;v+=k)o.push(+v.toFixed(6));return o}
+const css=v=>`var(--${v})`;
+
+// ---------- 결과 그리기 ----------
+function render(){
+  if(!R)return;
+  const disp=R.hasT||$('disp').value==='mkt'?$('disp').value:R.c.base,c=R.c,tm=c.outMonths[0],nm=c.outMonths[1];
+  const E=R.ens[disp]||R.ens[c.base],MM=monthly(F()),DM=dayMap(),f=F();
+  const ma=mk=>{const v=R.models.map(m=>(m.res[disp]||m.res[c.base]).mon[mk]?.avg),ex=[mk===tm?$('self1').value:mk===nm?$('self2').value:''].filter(x=>x!==''&&isFinite(+x)).map(Number);return{list:v,ex,avg:[...v,...ex].reduce((a,b)=>a+b,0)/(v.length+ex.length)}};
+  const ly=mk=>addM(mk,-12);
+  // 머리 숫자
+  const T=E.mon[tm],N=E.mon[nm],A1=ma(tm),A2=ma(nm),Lt=MM.get(ly(tm)),Ln=MM.get(ly(nm));
+  $('k1').textContent=`${mlab(tm)} 최대전력 (${f.name})`;
+  $('v1').textContent=`${f1(T.maxW)} GW`;
+  $('s1').textContent=`전년 동월 ${f1(Lt?.x)} GW 대비 ${fy(yo(T.maxW,Lt?.x))} · 월 전체 시나리오 ${PEAK.includes(+tm.slice(5))?c.qPeak:c.qBase}% 분위 ${f1(T.max)}, 10~90% ${f1(T.maxLo)}~${f1(T.maxHi)}`;
+  $('v2').textContent=`${f1(A1.avg)} GW`;$('s2').textContent=`전년 동월 ${f1(Lt?.avg)} GW 대비 ${fy(yo(A1.avg,Lt?.avg))} · 전력량 ${Math.round(A1.avg*T.days*24).toLocaleString()} GWh`;
+  $('v3').textContent=`${mlab(nm)} 최대 ${f1(N.maxW)} · 평균 ${f1(A2.avg)} GW`;$('s3').textContent=`전년 동월 최대 대비 ${fy(yo(N.maxW,Ln?.x))}`;
+  const alt=disp==='mkt'?R.ens.tot:R.ens.mkt;
+  const wk=E.wk.filter(w=>w.mk===tm),top=wk.reduce((a,b)=>b.max>a.max?b:a,wk[0]);
+  $('lead').textContent=`${mlab(tm)} 최대전력은 ${top?`${top.i}주(${+top.s.slice(5,7)}/${+top.s.slice(8)}~${+top.e.slice(5,7)}/${+top.e.slice(8)})에 `:''}${f1(T.maxW)} GW로 전망합니다${alt?` (${disp==='mkt'?'총수요':'시장수요'} ${f1(alt.mon[tm].maxW)} GW 참고)`:''}. ${PEAK.includes(+tm.slice(5))?`동·하계라 시나리오 ${c.qPeak}% 분위를 썼습니다.`:`시나리오 ${c.qBase}% 분위입니다.`}`;
+  $('wkt').textContent=`${mlab(tm)}·${mlab(nm)} 주별 최대전력 전망`;
+  drawWeeks(E,[tm,nm],DM,f);
+  // 5개년 표
+  const y0=+tm.slice(0,4),cols=[];for(let k=5;k>=1;k--)cols.push(addM(tm,-12*k));
+  const cell=(v,p)=>`${f1(v)}${isFinite(p)?` <span class="yoy">(${fy(p)})</span>`:''}`;
+  const rowX=cols.map(mk=>{const o=MM.get(mk),p=MM.get(addM(mk,-12));return o?cell(o.x,yo(o.x,p?.x)):'–'}),rowA=cols.map(mk=>{const o=MM.get(mk),p=MM.get(addM(mk,-12));return o&&o.full?cell(o.avg,p&&p.full?yo(o.avg,p.avg):NaN):'–'});
+  $('t5t').textContent=`최근 5개년 실적 및 전망 (${mlab(tm)}, ${f.name})`;
+  $('t5').innerHTML=`<thead><tr><th>구분</th>${cols.map(mk=>`<th>${ylab(mk)}</th>`).join('')}<th class="f">${ylab(tm)} 전망</th></tr></thead><tbody>
+   <tr><td>최대수요 GW</td>${rowX.map(v=>`<td>${v}</td>`).join('')}<td class="f">${cell(T.maxW,yo(T.maxW,Lt?.x))}</td></tr>
+   <tr><td>월평균수요 GW</td>${rowA.map(v=>`<td>${v}</td>`).join('')}<td class="f">${cell(A1.avg,Lt&&Lt.full?yo(A1.avg,Lt.avg):NaN)}</td></tr></tbody>`;
+  // 비고
+  const mo=+tm.slice(5,7);let rec=null;for(const[mk,o]of MM)if(+mk.slice(5,7)===mo&&(!rec||o.x>rec.x))rec=o;
+  let all=null;for(const o of MM.values())if(!all||o.x>all.x)all=o;
+  const nts=[];
+  if(rec)nts.push(`역대 ${mo}월 최대: ${f1(rec.x)} GW (${when(rec.xd,rec.xh)})`);
+  if(Lt)nts.push(`전년 ${mo}월 최대: ${f1(Lt.x)} GW (${when(Lt.xd,Lt.xh)})`);
+  if(all)nts.push(`역대 최대: ${f1(all.x)} GW (${when(all.xd,all.xh)})`);
+  const si=R.scenInfo[tm];if(si){const w=[0,0,0];si.list.forEach(s=>w[s.ter]+=s.w);nts.push(`기온 시나리오 ${R.S}개 가중: 낮음 ${(w[0]*100).toFixed(0)}% · 비슷 ${(w[1]*100).toFixed(0)}% · 높음 ${(w[2]*100).toFixed(0)}%`)}
+  if(T.act)nts.push(`${mlab(tm)} 중 ${T.act}일은 실적을 그대로 씁니다`);
+  $('notes').innerHTML=nts.map(t=>`<li>${esc(t)}</li>`).join('');
+  // 모형별 월평균
+  const all2=[...A1.list,...A1.ex,A1.avg],mx=Math.max(...all2.filter(isFinite)),mn=Math.min(...all2.filter(isFinite));
+  const w=v=>isFinite(v)?(8+92*(v-mn+(mx-mn)*.15)/((mx-mn)*1.15||1)).toFixed(1):0;
+  const lab=[...R.models.map(m=>m.name),...A1.ex.map(()=>'거래소 SELF')];
+  $('mbars').innerHTML=[...A1.list,...A1.ex].map((v,i)=>`<div class="bar"><span>${esc(lab[i])}</span><i style="width:${w(v)}%"></i><b>${f1(v)}</b></div>`).join('')+`<div class="bar m"><span><b>평균 (${mlab(tm)})</b></span><i style="width:${w(A1.avg)}%"></i><b>${f1(A1.avg)}</b></div><p class="note">${mlab(nm)}: ${[...A2.list,...A2.ex].map(f1).join(' · ')} → 평균 ${f1(A2.avg)} GW</p>`;
+  // 주별 표
+  const wrows=[];
+  for(const mk of[tm,nm]){const prevW=weeksOf(ly(mk));
+    E.wk.filter(w=>w.mk===mk).forEach(w=>{const pw=prevW[w.i-1];let pv=NaN;if(pw){for(let n=pw.s;n<=pw.e;n++){const r=DM.get(ds(n));if(r&&r[f.X]>(pv||-1))pv=r[f.X]}}
+      wrows.push([`${mlab(mk)} ${w.i}주`,`${+w.s.slice(5,7)}/${+w.s.slice(8)}~${+w.e.slice(5,7)}/${+w.e.slice(8)}`,w.max,w.lo,w.hi,pv,yo(w.max,pv),alt?alt.wk.find(a=>a.mk===mk&&a.i===w.i)?.max:NaN])})}
+  $('tw').className='stack';
+  $('tw').innerHTML=`<thead><tr><th>주차</th><th>기간</th><th class="f">전망 GW</th><th>10%</th><th>90%</th><th>전년 같은 주</th><th>증감</th>${alt?`<th>${disp==='mkt'?'총수요':'시장수요'}</th>`:''}</tr></thead><tbody>${wrows.map(r=>`<tr><td>${r[0]}</td><td>${r[1]}</td><td class="f">${f1(r[2])}</td><td>${f1(r[3])}</td><td>${f1(r[4])}</td><td>${f1(r[5])}</td><td>${fy(r[6])}</td>${alt?`<td>${f1(r[7])}</td>`:''}</tr>`).join('')}</tbody>`;
+  R.wrows=wrows;R.A1=A1;R.A2=A2;
+  drawPath(DM,f);
+  scen();
+  annual(disp,MM);
+}
+
+function drawWeeks(E,mks,DM,f){
+  const{s,W,H}=sv('wkc'),w=E.wk.filter(x=>mks.includes(x.mk));if(!w.length){s.innerHTML='';return}
+  const prev=w.map(x=>{const pw=weeksOf(addM(x.mk,-12))[x.i-1];let v=NaN;if(pw)for(let n=pw.s;n<=pw.e;n++){const r=DM.get(ds(n));if(r&&isFinite(r[f.X])&&!(r[f.X]<=v))v=r[f.X]}return v});
+  const vals=[...w.map(x=>x.lo),...w.map(x=>x.hi),...prev].filter(isFinite),lo=Math.min(...vals)-2,hi=Math.max(...vals)+2,tk=nice(lo,hi,4);
+  const l=40,r=8,t=22,b=44,y=v=>t+(H-t-b)*(1-(v-tk[0])/(tk[tk.length-1]-tk[0])),bw=(W-l-r)/w.length;
+  let g=tk.map(v=>`<line x1="${l}" x2="${W-r}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${l-6}" y="${y(v)+4}" text-anchor="end">${v}</text>`).join('');
+  w.forEach((x,i)=>{const cx=l+bw*(i+.5),bwid=Math.min(bw*.56,46),col=x.mk===mks[0]?css('acc'):css('ink');
+    g+=`<rect x="${cx-bwid/2}" y="${y(x.max)}" width="${bwid}" height="${H-b-y(x.max)}" fill="${col}" opacity="${x.mk===mks[0]?1:.75}" rx="3"/>`;
+    g+=`<line x1="${cx}" x2="${cx}" y1="${y(x.hi)}" y2="${y(x.lo)}" stroke="var(--faint)" stroke-width="3"/>`;
+    if(isFinite(prev[i]))g+=`<circle cx="${cx+bwid/2+2}" cy="${y(prev[i])}" r="5" fill="var(--warm)" stroke="var(--bg)" stroke-width="1.5"/>`;
+    g+=`<text class="lab" x="${cx}" y="${y(x.hi)-6}" text-anchor="middle">${x.max.toFixed(1)}</text>`;
+    g+=`<text x="${cx}" y="${H-b+16}" text-anchor="middle">${x.i}주</text>`;
+    if(x.i===1)g+=`<text class="lab" x="${cx-bw/2+4}" y="${H-8}">${mlab(x.mk)}</text>`;
+  });
+  // 바닥 축선 아래로 막대가 그려지지 않게 y축 시작 표시
+  s.innerHTML=`<text x="${l}" y="12">GW</text>`+g;
+}
+
+function drawPath(DM,f){
+  const{s,W,H}=sv('pathc'),p=R.path.slice(0,62),cut=dn(R.c.cut),act=[];
+  for(let n=cut-44;n<=cut;n++){const r=DM.get(ds(n));act.push({n,v:r?r[f.X]:NaN})}
+  if(R.c.base!==($('disp').value)&&R.hasT){/* 표시 계열이 기준과 다르면 경로는 기준 계열 */}
+  const pts=p.map(o=>({n:dn(o.d),x:o.x,lo:o.xl,hi:o.xh})),vals=[...act.map(a=>a.v),...pts.map(o=>o.lo),...pts.map(o=>o.hi)].filter(isFinite);
+  const tk=nice(Math.min(...vals)-1,Math.max(...vals)+1,4),n0=act[0].n,n1=pts[pts.length-1].n,l=40,r=8,t=14,b=30;
+  const X=n=>l+(W-l-r)*(n-n0)/(n1-n0),Y=v=>t+(H-t-b)*(1-(v-tk[0])/(tk[tk.length-1]-tk[0]));
+  let g=tk.map(v=>`<line x1="${l}" x2="${W-r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${l-6}" y="${Y(v)+4}" text-anchor="end">${v}</text>`).join('');
+  for(let n=n0;n<=n1;n++){const d=ds(n);if(d.slice(8)==='01')g+=`<line x1="${X(n)}" x2="${X(n)}" y1="${t}" y2="${H-b}" stroke="var(--line)"/><text x="${X(n)+4}" y="${H-b+16}">${+d.slice(5,7)}월</text>`}
+  g+=`<path d="${pts.map((o,i)=>`${i?'L':'M'}${X(o.n)},${Y(o.hi)}`).join('')}${pts.slice().reverse().map(o=>`L${X(o.n)},${Y(o.lo)}`).join('')}Z" fill="var(--faint)" opacity=".5"/>`;
+  const line=(a,k,c,w)=>{let d='',pen=false;a.forEach(o=>{if(isFinite(o[k])){d+=`${pen?'L':'M'}${X(o.n)},${Y(o[k])}`;pen=true}else pen=false});return`<path d="${d}" fill="none" stroke="${c}" stroke-width="${w}"/>`};
+  g+=line(act,'v',css('ink'),2)+line(pts,'x',css('acc'),2.5);
+  s.innerHTML=`<text x="${l}" y="10">GW · ${R.c.base==='tot'?'총수요':'시장수요'} 기준</text>`+g;
+}
+
+function scen(){
+  const tm=R.c.outMonths[0],si=R.scenInfo[tm];
+  $('kt1').textContent=`${mlab(tm)} 기온 전망 확률(%)`;$('kt2').textContent=`${mlab(R.c.outMonths[1])} 기온 전망 확률(%)`;$('sct').textContent=`시나리오별 ${mlab(tm)} 평균기온`;
+  $('warmn').textContent=R.c.warmAdj?`기후 추세: 연 ${(R.warm*10).toFixed(2)}°C/10년을 시나리오 연도와 전망 연도 차이만큼 더했습니다.`:'기후 추세 보정 꺼짐.';
+  const{s,W,H}=sv('scc');if(!si||si.list[0].y===null){s.innerHTML='<text x="10" y="20">기온 자료가 없어 시나리오가 1개입니다</text>';$('scn').textContent='';return}
+  const v=si.list.map(o=>o.t),lo=Math.min(...v),hi=Math.max(...v),l=14,r=14,X=t=>l+(W-l-r)*(t-lo)/((hi-lo)||1),mw=Math.max(...si.list.map(o=>o.w));
+  const col=['cool','faint','warm'];
+  let g=`<line x1="${l}" x2="${W-r}" y1="${H-40}" y2="${H-40}" stroke="var(--line)"/>`;
+  const used=[];si.list.slice().sort((a,b)=>a.t-b.t).forEach(o=>{const x=X(o.t);let row=0;while(used.some(u=>u.r===row&&Math.abs(u.x-x)<14))row++;used.push({x,r:row});
+    g+=`<circle cx="${x}" cy="${H-52-row*15}" r="${3+5*Math.sqrt(o.w/mw)}" fill="${css(col[o.ter])}"><title>${o.y}년 ${o.t.toFixed(1)}°C</title></circle>`});
+  nice(lo,hi,5).forEach(t=>{if(t>=lo&&t<=hi)g+=`<text x="${X(t)}" y="${H-24}" text-anchor="middle">${t}°C</text>`});
+  s.innerHTML=g;
+  const ex=si.list.slice().sort((a,b)=>a.t-b.t);
+  $('scn').textContent=`가장 추운 해 ${ex[0].y}년 ${ex[0].t.toFixed(1)}°C, 가장 따뜻한 해 ${ex[ex.length-1].y}년 ${ex[ex.length-1].t.toFixed(1)}°C (추세 보정 후). 낮음/비슷 경계 ${si.cut1.toFixed(1)}°C, 비슷/높음 경계 ${si.cut2.toFixed(1)}°C.`;
+}
+
+function annual(disp,MM){
+  const E=R.ens[disp]||R.ens[R.c.base],y1=R.c.yr1,rows=[];
+  $('ant').textContent=`${y1}~${y1+1}년 연중 주별 수요예측`;
+  $('g0l').textContent=`GDP 성장률 ${R.c.cut.slice(0,4)}년(%)`;$('g1l').textContent=`GDP 성장률 ${y1}년(%)`;$('g2l').textContent=`GDP 성장률 ${y1+1}년(%)`;
+  $('grn').textContent=`수요 수준 증가율 가정: ${Object.entries(R.c.growth).map(([y,g])=>`${y}년 ${g.toFixed(2)}%`).join(' · ')} (지난 1년 실적 증가율 ${(R.level.hist*100).toFixed(2)}%). BTM 차이 증가 ${R.c.btmG}%/년.`;
+  for(let y=y1;y<=y1+1;y++)for(let m=1;m<=12;m++){const mk=`${y}-${String(m).padStart(2,'0')}`,o=E.mon[mk];if(!o)continue;rows.push({mk,o,w:E.wk.filter(w=>w.mk===mk)})}
+  const mxw=Math.max(...rows.map(r=>r.w.length));
+  $('ta').innerHTML=`<thead><tr><th>연월</th><th>전력량 GWh</th><th>월평균 GW</th><th class="f">월최대 GW</th><th>전년 대비</th>${Array.from({length:mxw},(_,i)=>`<th>${i+1}주</th>`).join('')}</tr></thead><tbody>${rows.map(r=>{const p=MM.get(addM(r.mk,-12)),pv=p?p.x:E.mon[addM(r.mk,-12)]?.maxW;return`<tr><td>${r.mk.replace('-','.')}</td><td>${Math.round(r.o.gwh).toLocaleString()}</td><td>${f1(r.o.avg)}</td><td class="f">${f1(r.o.maxW)}</td><td>${fy(yo(r.o.maxW,pv))}</td>${Array.from({length:mxw},(_,i)=>`<td>${r.w[i]?f1(r.w[i].max):''}</td>`).join('')}</tr>`}).join('')}</tbody>`;
+  R.arows=rows;R.amxw=mxw;
+  // 그림
+  const{s,W,H}=sv('annc'),act=[];for(let y=y1-2;y<y1;y++)for(let m=1;m<=12;m++){const mk=`${y}-${String(m).padStart(2,'0')}`,o=MM.get(mk);act.push({mk,v:o?o.x:(E.mon[mk]?.maxW)})}
+  const all=[...act,...rows.map(r=>({mk:r.mk,v:r.o.maxW,f:1}))],vals=all.map(a=>a.v).filter(isFinite),tk=nice(Math.min(...vals)-2,Math.max(...vals)+2,4);
+  const l=40,r=8,t=14,b=30,bw=(W-l-r)/all.length,Y=v=>t+(H-t-b)*(1-(v-tk[0])/(tk[tk.length-1]-tk[0]));
+  let g=tk.map(v=>`<line x1="${l}" x2="${W-r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${l-6}" y="${Y(v)+4}" text-anchor="end">${v}</text>`).join('');
+  all.forEach((a,i)=>{if(!isFinite(a.v))return;const x=l+bw*i+bw*.15;g+=`<rect x="${x}" y="${Y(a.v)}" width="${bw*.7}" height="${H-b-Y(a.v)}" fill="${a.f?css('acc'):css('faint')}" rx="2"/>`;if(a.mk.endsWith('-01'))g+=`<text x="${x}" y="${H-b+16}">${a.mk.slice(0,4)}</text>`;
+    if(a.f&&(a.mk.endsWith('-08')||a.mk.endsWith('-01')||a.mk.endsWith('-12')))g+=`<text class="lab" x="${x+bw*.35}" y="${Y(a.v)-5}" text-anchor="middle">${a.v.toFixed(1)}</text>`});
+  s.innerHTML=g;
+}
+
+// ---------- 과거 추이 ----------
+function trend(){
+  if(!DS)return;const f=F(),MM=monthly(f),years=[...new Set([...MM.keys()].map(k=>+k.slice(0,4)))].sort();
+  $('trt').textContent=`과거 전력수요 추이 (${f.name})`;
+  // 연도별 월 선
+  const{s,W,H}=sv('yrc'),show=years.slice(-6),key=yMode==='max'?'x':'avg';
+  $('yrt').textContent=`월별 ${yMode==='max'?'최대':'평균'}전력 연도별 추이`;
+  const fc=R&&(R.ens[$('disp').value]||R.ens[R.c.base]);
+  const series=show.map(y=>({y,v:Array.from({length:12},(_,m)=>{const o=MM.get(`${y}-${String(m+1).padStart(2,'0')}`);return o&&(key==='x'||o.full)?o[key]:NaN})}));
+  let fser=null;if(fc){const fy0=+R.c.outMonths[0].slice(0,4);fser={y:fy0,v:Array.from({length:12},(_,m)=>{const mk=`${fy0}-${String(m+1).padStart(2,'0')}`,o=fc.mon[mk];return o?(key==='x'?o.maxW:o.avg):NaN})}}
+  const vals=[...series.flatMap(a=>a.v),...(fser?fser.v:[])].filter(isFinite);
+  if(!vals.length){s.innerHTML='';return}
+  const tk=nice(Math.min(...vals)-1,Math.max(...vals)+1,5),l=40,r=46,t=14,b=28,X=m=>l+(W-l-r)*m/11,Y=v=>t+(H-t-b)*(1-(v-tk[0])/(tk[tk.length-1]-tk[0]));
+  let g=tk.map(v=>`<line x1="${l}" x2="${W-r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${l-6}" y="${Y(v)+4}" text-anchor="end">${v}</text>`).join('');
+  for(let m=0;m<12;m++)g+=`<text x="${X(m)}" y="${H-8}" text-anchor="middle">${m+1}월</text>`;
+  const path=(v,c,w,dash,op)=>{let d='',pen=false;v.forEach((y,m)=>{if(isFinite(y)){d+=`${pen?'L':'M'}${X(m)},${Y(y)}`;pen=true}else pen=false});return`<path d="${d}" fill="none" stroke="${c}" stroke-width="${w}" ${dash?'stroke-dasharray="6 4"':''} opacity="${op}"/>`};
+  const ends=[];
+  series.forEach((a,i)=>{const last=i===series.length-1,op=last?1:.25+.6*i/series.length;g+=path(a.v,last?css('ink'):css('mute'),last?2.5:1.5,false,op);
+    let m=11;while(m>=0&&!isFinite(a.v[m]))m--;if(m>=0)ends.push({y:Y(a.v[m]),x:X(m),t:`'${String(a.y).slice(2)}`,c:last?'lab':''})});
+  if(fser){g+=path(fser.v,css('acc'),3,true,1);let m=11;while(m>=0&&!isFinite(fser.v[m]))m--;if(m>=0)ends.push({y:Y(fser.v[m]),x:X(m),t:`'${String(fser.y).slice(2)} 전망`,c:'lab'})}
+  ends.sort((a,b)=>a.y-b.y);let py=-99;ends.forEach(e=>{const yy=Math.max(e.y+4,py+13);py=yy;g+=`<text class="${e.c}" x="${e.x+6}" y="${yy}">${e.t}</text>`});
+  s.innerHTML=`<text x="${l}" y="10">GW</text>`+g;
+  $('yrl').innerHTML=`<span><i style="background:var(--ink)"></i>${show[show.length-1]}년</span><span><i style="background:var(--mute);opacity:.5"></i>이전 해(옅을수록 오래됨)</span>${fser?`<span><i style="background:var(--acc)"></i>${fser.y}년 전망(점선)</span>`:''}`;
+  // 연도표
+  const yr=years.map(y=>{let x=-Infinity,xd='',xh=-1,s2=0,c=0,full=0;for(let m=1;m<=12;m++){const o=MM.get(`${y}-${String(m).padStart(2,'0')}`);if(!o)continue;if(o.x>x){x=o.x;xd=o.xd;xh=o.xh}s2+=o.s;c+=o.c;if(o.full)full++}return{y,x,xd,xh,a:c?s2/c:NaN,full:full===12}});
+  $('ty2').className='stack';
+  $('ty2').innerHTML=`<thead><tr><th>연도</th><th>연최대 GW</th><th>증감</th><th>발생</th><th>연평균 GW</th><th>증감</th></tr></thead><tbody>${yr.map((o,i)=>{const p=yr[i-1];return`<tr><td>${o.y}${o.full?'':' (부분)'}</td><td>${f1(o.x)}</td><td>${p?fy(yo(o.x,p.x)):''}</td><td>${esc(when(o.xd,o.xh))}</td><td>${f1(o.a)}</td><td>${p&&p.full&&o.full?fy(yo(o.a,p.a)):''}</td></tr>`}).join('')}</tbody>`;
+  // 기온 민감도
+  const TM=new Map(DS.temps.map(t=>[t.d,t])),hol=new Set(Object.keys(self.KR_HOL)),sens=[];
+  for(const y of years){const wv=[],sv2=[];
+    for(const r of DS.days){if(+r.d.slice(0,4)!==y||!isFinite(r[f.X]))continue;const n=dn(r.d),w=dow(n);if(w===0||w===6||hol.has(r.d))continue;
+      const t0=TM.get(r.d),t1=TM.get(ds(n-1))||t0,t2=TM.get(ds(n-2))||t1;if(!t0)continue;const e=.6*t0.ta+.3*t1.ta+.1*t2.ta,m=+r.d.slice(5,7);
+      if((m<=2||m===12)&&e<10)wv.push([e,r[f.X]]);if(m>=7&&m<=8&&e>22)sv2.push([e,r[f.X]])}
+    const sl=a=>{if(a.length<15)return NaN;const mx=M.mean(a.map(p=>p[0])),my=M.mean(a.map(p=>p[1]));let u=0,v=0;a.forEach(p=>{u+=(p[0]-mx)*(p[1]-my);v+=(p[0]-mx)**2});return u/v};
+    sens.push({y,w:-sl(wv),s:sl(sv2)})}
+  const sm=Math.max(...sens.flatMap(o=>[o.w,o.s]).filter(isFinite),.1);
+  const sb=v=>`<span style="display:flex;align-items:center;gap:6px"><i style="display:block;height:16px;border-radius:3px;width:${isFinite(v)?Math.max(2,v/sm*100):0}%;background:var(--CC)"></i><b style="font-size:14px">${f1(v)}</b></span>`;
+  $('sens').innerHTML=`<div style="display:grid;grid-template-columns:3.5em minmax(0,1fr) minmax(0,1fr);gap:6px 10px;font-size:14px;align-items:center"><span></span><span class="note" style="margin:0">동계(1°C 하락)</span><span class="note" style="margin:0">하계(1°C 상승)</span>${sens.filter(o=>isFinite(o.w)||isFinite(o.s)).map(o=>`<span>${o.y}</span>${sb(o.w).replace('CC','cool')}${sb(o.s).replace('CC','warm')}`).join('')}</div>`;
+  // 발생시각 표
+  const hy=years.filter(y=>[...Array(12)].some((_,m)=>(MM.get(`${y}-${String(m+1).padStart(2,'0')}`)?.xh??-1)>=0));
+  const hc=h=>h<0?'transparent':h+1<=12?css('cool'):h+1<=16?css('faint'):css('acc'),tc=h=>h+1>16||h+1<=12?'#fff':'var(--ink)';
+  $('heat').style.gridTemplateColumns=`4em repeat(12,minmax(30px,1fr))`;
+  $('heat').innerHTML=hy.length?`<span class="h"></span>${[...Array(12)].map((_,m)=>`<span class="h">${m+1}월</span>`).join('')}`+hy.map(y=>`<span class="h">${y}</span>`+[...Array(12)].map((_,m)=>{const o=MM.get(`${y}-${String(m+1).padStart(2,'0')}`),h=o?o.xh:-1;return`<span style="background:${hc(h)};color:${tc(h)}" title="${o?esc(when(o.xd,h)):''}">${h>=0?h+1:''}</span>`}).join('')).join(''):'<p class="note">발생시각 정보가 없습니다.</p>';
+}
+
+// ---------- 표 복사 ----------
+function copy(btn,text){navigator.clipboard.writeText(text).then(()=>{const o=btn.textContent;btn.textContent='복사됨';setTimeout(()=>btn.textContent=o,1400)},()=>{btn.textContent='복사 안 됨'})}
+const tsv=tbl=>[...$(tbl).rows].map(r=>[...r.cells].map(c=>c.textContent.trim()).join('\t')).join('\n');
+$('c5').onclick=e=>copy(e.target,tsv('t5'));$('cw').onclick=e=>copy(e.target,tsv('tw'));$('ca').onclick=e=>copy(e.target,tsv('ta'));$('cy').onclick=e=>copy(e.target,tsv('ty2'));
+$('cm').onclick=e=>{if(!R)return;const lab=[...R.models.map(m=>m.name),...R.A1.ex.map(()=>'거래소 SELF'),'평균'];copy(e.target,`모형\t${mlab(R.c.outMonths[0])}\t${mlab(R.c.outMonths[1])}\n`+lab.map((n,i)=>`${n}\t${f1(i<lab.length-1?[...R.A1.list,...R.A1.ex][i]:R.A1.avg)}\t${f1(i<lab.length-1?[...R.A2.list,...R.A2.ex][i]:R.A2.avg)}`).join('\n'))};
+
+// ---------- 검증 ----------
+$('bt').onclick=()=>{
+  if(!DS)return;const c=cfg();stop('bt');
+  const id=++runId;pend.bt={id,bar:'bbar',msg:'bmsg',cb:out=>{BT=out;drawBT();$('bmsg').textContent=`${out.rows.length}개월 검증 완료 (기준: ${c.base==='tot'?'총수요':'시장수요'}, 예측 시점 각 달 ${c.btGap}일 전)`}};
+  $('bbar').style.width='0';getWorker('bt').postMessage(Object.assign(payload(c),{cmd:'bt',id}));
+};
+function drawBT(){
+  const rows=BT.rows;if(!rows.length){$('tb').innerHTML='<tr><td>검증할 완결된 달이 없습니다</td></tr>';return}
+  const ks=rows[0].m.map(m=>m.k),mae=(sel,key)=>M.mean(rows.map(r=>Math.abs(sel(r)[key])).filter(isFinite));
+  const list=[...ks.map((k,i)=>({n:NAMES[k],a:mae(r=>r.m[i],'eA'),x:mae(r=>r.m[i],'eX'),w:mae(r=>r.m[i],'wk')})),{n:'앙상블',a:mae(r=>r.ens,'eA'),x:mae(r=>r.ens,'eX'),w:mae(r=>r.ens,'wk'),e:1}];
+  const best=k=>Math.min(...list.map(o=>o[k]));
+  $('tb').className='stack';
+  $('tb').innerHTML=`<thead><tr><th>모형</th><th>월평균 오차(평균 절대 %)</th><th>월최대 오차</th><th>주최대 MAPE</th></tr></thead><tbody>${list.map(o=>`<tr><td>${o.e?'<b>앙상블</b>':esc(o.n)}</td>${['a','x','w'].map(k=>`<td class="${o[k]===best(k)?'f':''}">${o[k].toFixed(2)}%</td>`).join('')}</tr>`).join('')}</tbody>`;
+  $('tb2').innerHTML=`<thead><tr><th>달(예측 시점)</th><th>실적 최대</th><th>앙상블 최대 오차</th><th>실적 평균</th><th>앙상블 평균 오차</th><th>주최대 MAPE</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${r.mk} (${r.cut.slice(5)})</td><td>${f1(r.actX)}</td><td>${fy(r.ens.eX)}</td><td>${f1(r.actA)}</td><td>${fy(r.ens.eA)}</td><td>${fy(r.ens.wk)}</td></tr>`).join('')}</tbody>`;
+}
+
+// ---------- 자료 올리기 ----------
+async function addFiles(fl){
+  $('mlog').textContent='읽는 중…';
+  try{for(const f of fl){const sh=await DATA.readFile(f);for(const s of sh)specs.push(DATA.inspect(s))}}
+  catch(e){$('mlog').innerHTML=`<span class="err">${esc(e.message)}</span>`;return}
+  $('mlog').textContent='';drawMaps();
+}
+function drawMaps(){
+  const opts=DATA.ROLES.map(([v,t])=>`<option value="${v}">${t}</option>`).join('');
+  $('maps').innerHTML=specs.map((sp,si)=>`<div class="map"><div class="hd"><h3>${esc(sp.name)}</h3><button data-rm="${si}">빼기</button></div>
+   ${sp.wide?`<div class="row"><span class="note">1시~24시 열이 있는 가로형 자료입니다. 이 값은</span><select data-wide="${si}" style="width:auto"><option value="mkt">시장수요</option><option value="tot">총수요</option></select></div>`:''}
+   <div class="scroll"><table><thead><tr><th>열</th><th>예시</th><th>역할</th></tr></thead><tbody>${sp.cols.filter(c=>c.role!=='wide').map(c=>`<tr><td>${esc(c.h)}</td><td class="smp">${esc(c.smp.join(' · '))}</td><td><select data-s="${si}" data-c="${c.i}" aria-label="${esc(c.h)} 역할">${opts}</select></td></tr>`).join('')}</tbody></table></div></div>`).join('');
+  specs.forEach((sp,si)=>{sp.cols.forEach(c=>{const e=document.querySelector(`select[data-s="${si}"][data-c="${c.i}"]`);if(e)e.value=c.role});const w=document.querySelector(`[data-wide="${si}"]`);if(w)w.value=sp.wideRole});
+  $('apply').disabled=!specs.length;cityBox();
+}
+function cityBox(){
+  const cs=new Set();
+  specs.forEach(sp=>{const st=sp.cols.find(c=>c.role==='station'),tc=sp.cols.filter(c=>c.role==='temp');
+    if(st)sp.body.forEach(r=>{const v=String(r[st.i]).trim();if(v)cs.add(v)});else if(tc.length>1)tc.forEach(c=>cs.add(c.h.replace(/\(.*\)|기온|온도|\s/g,'')||c.h))});
+  const list=[...cs].slice(0,40);$('wbox').hidden=list.length<2;
+  $('wts').innerHTML=list.map((c,i)=>`<div><label for="w${i}">${esc(c)}</label><input type="number" id="w${i}" data-city="${esc(c)}" step="0.01" placeholder="1"></div>`).join('');
+}
+$('maps').addEventListener('change',e=>{const t=e.target;if(t.dataset.s!==undefined){specs[+t.dataset.s].cols.find(c=>c.i===+t.dataset.c).role=t.value;cityBox()}if(t.dataset.wide!==undefined)specs[+t.dataset.wide].wideRole=t.value});
+$('maps').addEventListener('click',e=>{const b=e.target.closest('[data-rm]');if(b){specs.splice(+b.dataset.rm,1);drawMaps()}});
+$('files').onchange=e=>{addFiles([...e.target.files]);e.target.value=''};
+const dz=$('drop');['dragenter','dragover'].forEach(t=>dz.addEventListener(t,e=>{e.preventDefault();dz.classList.add('on')}));['dragleave','drop'].forEach(t=>dz.addEventListener(t,e=>{e.preventDefault();dz.classList.remove('on')}));
+dz.addEventListener('drop',e=>addFiles([...e.dataTransfer.files]));
+$('apply').onclick=()=>{
+  const w={};document.querySelectorAll('#wts input').forEach(i=>{if(i.value!=='')w[i.dataset.city]=+i.value});
+  const o=DATA.merge(specs,w);
+  if(!o.days.length){$('mlog').innerHTML=`<span class="err">수요 값을 찾지 못했습니다. 날짜 열과 수요 열의 역할을 확인하세요.</span><br>${o.log.map(esc).join('<br>')}`;return}
+  const fixed=o.days.filter(r=>isFinite(r.mA)&&isFinite(r.mX)).length;
+  $('mlog').innerHTML=o.log.map(esc).join('<br>')+`<br>합친 결과: 수요 ${o.days.length.toLocaleString()}일(일평균·일최대 모두 있는 날 ${fixed.toLocaleString()}일), 기온 ${o.temps.length.toLocaleString()}일${o.cities.length?`, 기온 지점 ${o.cities.length}곳`:''}`;
+  specs=[];drawMaps();useData(o);
+};
+$('smp').onclick=()=>{try{localStorage.removeItem('outlook-data-v1')}catch{};useData(DATA.sample(sampleEnd()),true)};
+function sampleEnd(){const t=new Date();t.setDate(t.getDate()-1);return`${t.getFullYear()}-${String(t.getMonth()+1).padStart(2,'0')}-${String(t.getDate()).padStart(2,'0')}`}
+
+// ---------- 조작 ----------
+$('mtog').innerHTML=NAMES.map((n,k)=>`<button data-k="${k}" aria-pressed="true">${n}</button>`).join('');
+$('mtog').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;b.setAttribute('aria-pressed',b.getAttribute('aria-pressed')==='true'?'false':'true');schedule()});
+['tm','base','qPeak','qBase','ty','ns','warm','k1l','k1n','k1h','k2l','k2n','k2h','g0','g1','g2','el','btm','holx'].forEach(i=>$(i).addEventListener('change',()=>schedule()));
+$('go').onclick=()=>schedule(0);
+['self1','self2'].forEach(i=>$(i).addEventListener('input',()=>R&&render()));
+$('disp').addEventListener('change',()=>{trend();R&&render()});
+$('ym').onclick=()=>{yMode='max';$('ym').setAttribute('aria-pressed','true');$('ya').setAttribute('aria-pressed','false');trend()};
+$('ya').onclick=()=>{yMode='avg';$('ya').setAttribute('aria-pressed','true');$('ym').setAttribute('aria-pressed','false');trend()};
+function labels(){const tm=$('tm').value;if(!tm)return;$('self1l').textContent=`거래소 SELF 결과(${mlab(tm)}, GW)`;$('self2l').textContent=`거래소 SELF 결과(${mlab(addM(tm,1))}, GW)`}
+$('tm').addEventListener('change',labels);
+$('mods').innerHTML=NAMES.map((n,i)=>`<div class="card" style="background:var(--bg)"><h3>${n}</h3><p>${DESC[i]}</p></div>`).join('')+`<div class="card" style="background:var(--bg)"><h3>기온 시나리오와 분위</h3><p>최근 ${'N'}년 각 해의 같은 날짜 기온(8개 도시 가중)을 미래 날짜에 놓아 시나리오마다 일별 예측을 냅니다. 주·월 최대는 시나리오별 최댓값의 가중 분위, 월평균은 가중 평균입니다. 동·하계는 높은 분위로 보수적으로 잡습니다.</p></div><div class="card" style="background:var(--bg)"><h3>시장수요와 총수요</h3><p>총수요로 예측하면 최근 1년의 월별 (총수요 − 시장수요) 차이에 BTM 태양광 증가율을 곱해 빼서 시장수요를 냅니다. 시장수요로 예측하면 같은 차이를 더해 총수요를 참고값으로 냅니다.</p></div>`.replace("'N'",'10·20·30');
+const ro=new ResizeObserver(()=>{if(R)render();else trend()});ro.observe($('wkc'));
+
+// 시작
+const saved=load();
+useData(saved||DATA.sample(sampleEnd()),!!saved||true);
+}
+</script>
+<script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input,textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
+<script>if(!self.claude&&'serviceWorker' in navigator)navigator.serviceWorker.register('../sw.js',{scope:'../'}).catch(()=>{})</script>
+</body>
+</html>
