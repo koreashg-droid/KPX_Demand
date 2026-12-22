@@ -1,0 +1,628 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>전력수요 예측모형 연구</title>
+<meta name="claude:search" content="전력수요 예측모형을 비교 연구하는 대화형 도구입니다. 시간별 전력 부하와 기온 데이터로 계절 나이브, 홀트-윈터스, 기온·달력 다중회귀, STL+기온, XGBoost, LSTM, Chronos-Bolt 파운데이션 모형, 앙상블을 학습시키고 MAPE·RMSE·MAE로 정확도를 비교하고, 부하를 추세·하루 주기·요일 효과·잔차로 계절분해합니다. 합성 표본과 미국 ERCOT 2025년 실측 데이터 중에서 고르거나 CSV를 올리고, 예측 시작일·예측 기간·학습 기간·기온 예보 오차를 바꿔 실험합니다. 42주 실측 검증 결과도 함께 보여 줍니다. 짙은 남색 머리띠와 흰 패널, 마젠타 강조색의 연구 포스터 형식입니다.">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#0b1f4b">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<meta name="apple-mobile-web-app-title" content="전력수요 예측">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700&family=Red+Hat+Text:wght@400;500;700&family=Noto+Sans+KR:wght@400;500;700&display=swap">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#070f26);--panel:light-dark(#f4f5f9,#0e1a3d);--ink:light-dark(#0b1f4b,#e9edf8);--mute:light-dark(#56617d,#9ba6c4);
+--line:light-dark(#d9dde8,#22305a);--faint:light-dark(#b9c0d3,#3a4876);--band:light-dark(#0b1f4b,#0e1a3d);--acc:light-dark(#e0115f,#ff4a8b);--warm:light-dark(#f08a24,#ffab52)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 "Red Hat Text","Noto Sans KR",system-ui,sans-serif;overflow-x:clip}
+h1,h2,.num{font-family:"Red Hat Display","Noto Sans KR",system-ui,sans-serif;font-weight:700}
+h1{font-size:clamp(32px,5vw,50px);line-height:1.05;margin:0 0 10px;letter-spacing:-.01em}
+h2{font-size:clamp(22px,2.6vw,30px);line-height:1.1;margin:0 0 6px}
+p{margin:0}
+.band{padding-block:clamp(24px,3.5vw,52px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.in{max-width:1240px;margin:0 auto}
+header{background:var(--band);color:#fff}
+header p{color:#c9d2ec;max-width:68ch}
+header small{display:block;margin-top:10px;color:#9fb0dd;font-size:13px}
+.ctl{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin-bottom:20px}
+label{display:block;font-size:13px;color:var(--mute);margin-bottom:4px;font-weight:500}
+input,select,button{font:inherit;font-size:16px;color:var(--ink)}
+input[type=date],select{width:100%;min-height:44px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
+input[type=range]{width:100%;min-height:44px;accent-color:var(--acc)}
+input[type=file]{font-size:14px;max-width:100%;min-height:44px}
+button{min-height:44px;padding:8px 14px;border:1px solid var(--line);border-radius:999px;background:var(--bg);cursor:pointer}
+button[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:#fff}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.main{display:grid;grid-template-columns:minmax(0,2.4fr) minmax(0,1fr);gap:20px;align-items:stretch}
+@media(max-width:860px){.main{grid-template-columns:minmax(0,1fr)}}
+.card{background:var(--panel);border-radius:14px;padding:clamp(14px,2vw,22px)}
+.tog{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
+svg{display:block;width:100%;overflow:visible}
+svg text{font:12px "Red Hat Text","Noto Sans KR",sans-serif;fill:var(--mute)}
+#chart{height:clamp(260px,38vw,400px)}
+.ro{display:flex;flex-direction:column;gap:18px}
+.ro .k{font-size:13px;color:var(--mute)}
+.ro .num{font-size:clamp(38px,4.6vw,54px);line-height:1;color:var(--acc)}
+.ro .v{font-size:20px;font-weight:700;line-height:1.25}
+#lead{font-size:17px;line-height:1.45;border-top:1px solid var(--line);padding-top:14px}
+.mult{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:14px;margin-top:18px}
+.mult .card{cursor:pointer;border:2px solid transparent}
+.mult .card.on{border-color:var(--acc)}
+.mult h3{margin:0;font-size:16px}
+.mult .m{font-family:"Red Hat Display",sans-serif;font-size:28px;font-weight:700}
+.mult svg{height:120px;margin-top:6px}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:20px;margin-top:22px}
+.bars{display:grid;gap:10px;margin-top:12px}
+.bar{display:grid;grid-template-columns:7.5em minmax(0,1fr) 4.2em;gap:10px;align-items:center;font-size:15px}
+.bar i{display:block;height:22px;border-radius:4px;background:var(--faint)}
+.bar.best i{background:var(--acc)}
+.bar b{text-align:end;font-family:"Red Hat Display",sans-serif}
+.hrs{display:grid;grid-template-columns:repeat(24,minmax(0,1fr));gap:2px;align-items:end;height:140px;margin-top:14px}
+.hrs i{display:block;background:var(--ink);border-radius:2px 2px 0 0;opacity:.8}
+.hrs i.pk{background:var(--acc);opacity:1}
+.hx{display:flex;justify-content:space-between;font-size:13px;color:var(--mute);margin-top:4px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px;margin-top:12px}
+th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:end;white-space:nowrap}
+th:first-child,td:first-child{text-align:start}
+th{font-size:13px;color:var(--mute);font-weight:500}
+tr.best td{color:var(--acc);font-weight:700}
+#scatter{height:300px;margin-top:10px}
+#dec{height:clamp(420px,52vw,500px)}
+.sens{display:flex;flex-wrap:wrap;gap:24px;margin-top:10px}
+.sens .num{font-size:34px;line-height:1}
+.sens .num.c{color:var(--acc)}.sens .num.h{color:var(--warm)}
+.sens span{display:block;font-size:13px;color:var(--mute)}
+.meth{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:16px;margin-top:16px}
+.meth p{font-size:15px;color:var(--mute);margin-top:6px}
+.meth h3{margin:0;font-size:17px}
+code{font-size:14px;overflow-wrap:anywhere}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:12px}
+#status{font-size:14px;color:var(--mute)}
+.note{font-size:13px;color:var(--mute);margin-top:8px}
+footer{border-top:1px solid var(--line);font-size:13px;color:var(--mute)}
+@media(prefers-reduced-motion:no-preference){.bar i,.hrs i{transition:width .3s,height .3s}}
+@media(max-width:600px){table{font-size:13px}}
+</style>
+</head>
+<body>
+<header class="band"><div class="in">
+<h1>전력수요 예측모형 연구</h1>
+<button type="button" id="install" hidden style="float:right;margin:-4px 0 8px 12px;background:#e0115f;border-color:#e0115f;color:#fff">앱으로 설치</button>
+<p>시간별 전력 부하를 여덟 가지 모형으로 예측하고 정확도를 비교합니다. 예측 시점, 학습 기간, 기온 예보 오차를 바꿔 가며 각 모형이 언제 강하고 언제 무너지는지 살펴보세요.</p>
+<small>기본 데이터는 2026년 한 해의 합성 표본입니다. 데이터 메뉴에서 미국 텍사스 전력망(ERCOT) 2025년 실측치로 바꾸거나, 아래에서 CSV를 올릴 수 있습니다.</small>
+</div></header>
+
+<section class="band"><div class="in">
+<div class="ctl">
+<div><label for="src">데이터</label><select id="src"><option value="sample" selected>합성 표본 (2026)</option><option value="ercot">ERCOT 실측 2025</option><option value="file" disabled>업로드한 CSV</option></select></div>
+<div><label for="start">예측 시작일</label><input type="date" id="start" value="2026-08-10"></div>
+<div><label for="horizon">예측 기간</label><select id="horizon"><option value="24">하루 전 (24시간)</option><option value="72">3일 (72시간)</option><option value="168" selected>1주 (168시간)</option></select></div>
+<div><label for="weeks">학습 기간</label><select id="weeks"><option value="4">4주</option><option value="8" selected>8주</option><option value="12">12주</option><option value="26">26주</option></select></div>
+<div><label for="dT">기온 예보 오차 <b id="dTv">0 °C</b></label><input type="range" id="dT" min="-5" max="5" step="0.5" value="0"></div>
+</div>
+
+<div class="main">
+<div class="card">
+<div class="tog" id="tog" role="group" aria-label="강조할 모형"></div>
+<svg id="chart" role="img" aria-label="실제 부하와 모형별 예측 부하 추이"></svg>
+<p class="note" id="mlst" aria-live="polite"></p>
+</div>
+<div class="card ro">
+<div><div class="k">최대 예측 수요 (최적 모형)</div><div class="num" id="peak">–</div><div class="note" id="peakT"></div></div>
+<div><div class="k">실제 최대 수요</div><div class="v" id="apeak">–</div></div>
+<div><div class="k">최적 모형</div><div class="v" id="best">–</div></div>
+<p id="lead"></p>
+</div>
+</div>
+
+<div class="mult" id="mult"></div>
+</div></section>
+
+<section class="band" style="background:var(--panel)"><div class="in">
+<h2 id="accH">모형별 정확도</h2>
+<p style="color:var(--mute)">예측 구간 전체의 평균 절대 백분율 오차(MAPE). 짧을수록 정확합니다.</p>
+<div class="two">
+<div>
+<div class="bars" id="bars"></div>
+<div class="scroll"><table id="tbl"><thead><tr><th>모형</th><th>MAPE %</th><th>RMSE GW</th><th>MAE GW</th><th>최대수요 오차 GW</th></tr></thead><tbody></tbody></table></div>
+</div>
+<div class="card" style="background:var(--bg)">
+<h3 style="margin:0;font-size:17px" id="hrsH">시간대별 오차</h3>
+<p class="note" style="margin-top:2px">선택한 모형의 시각별 평균 절대 백분율 오차. 가장 큰 시각을 강조했습니다.</p>
+<div class="hrs" id="hrs"></div>
+<div class="hx"><span>0시</span><span>6시</span><span>12시</span><span>18시</span><span>23시</span></div>
+</div>
+</div>
+</div></section>
+
+<section class="band"><div class="in">
+<h2>실측 검증: 실제 데이터에서는 LSTM이 1위, 합성 데이터의 1위 STL+기온은 5위</h2>
+<p style="color:var(--mute);max-width:72ch">같은 조건으로 1년을 매주 예측한 평균 MAPE입니다. 3월 첫 월요일부터 42주, 월요일 0시 시작, 학습 8주, 1주(168시간) 예측. 두 패널의 막대 눈금은 같습니다.</p>
+<div class="two" id="val"></div>
+<div class="meth" style="margin-top:22px">
+<div><h3>실측에서는 LSTM과 XGBoost가 앞섭니다</h3><p>ERCOT에서 LSTM 2.89%(42주 중 20주 1위), XGBoost 3.16%로 다중회귀 3.47%보다 정확했습니다. 기준선(계절 나이브 6.77%)의 절반 이하입니다.</p></div>
+<div><h3>합성 데이터의 순위는 믿을 수 없습니다</h3><p>합성 데이터에서 1위였던 STL+기온(2.23%)은 실측에서 3.75%로 5위입니다. 합성 데이터를 만든 방식이 STL 구조와 닮아 유리했기 때문입니다. 모형 선택은 실측으로 해야 합니다.</p></div>
+<div><h3>Chronos-Bolt는 학습 없이 기준선을 넘지만 기온이 없습니다</h3><p>제로샷으로 5.36%: 기준선보다는 낫지만 기온을 쓰는 모형의 두 배 가까운 오차입니다. 2025년 5월 폭염 주에는 14.6%까지 틀렸습니다. 기온 같은 공변량을 받는 파운데이션 모형이 다음 후보입니다.</p></div>
+<div><h3>앙상블이 가장 안정적입니다</h3><p>평균은 2.93%로 LSTM과 비슷하고, 최악의 주 오차는 6.5%로 여덟 모형 중 가장 작습니다. 운영에서 큰 실패를 피하려면 앙상블이 유리합니다.</p></div>
+<div><h3>검증의 한계</h3><p>예측 구간에 실제 관측 기온을 넣었으므로 운영 환경보다 오차가 작게 나옵니다. LSTM은 고정 초기값 하나로만 학습했습니다. 한국 전력거래소(KPX) 데이터로는 아직 검증하지 않았습니다.</p></div>
+</div>
+</div></section>
+
+<section class="band" style="background:var(--panel)"><div class="in">
+<h2 id="decH">계절분해</h2>
+<p style="color:var(--mute);max-width:70ch">부하를 추세, 하루 주기, 요일 효과, 잔차로 나눕니다. 추세는 168시간 중심 이동평균, 하루 주기는 시각별 평균, 요일 효과는 주중 시각(168칸)별 평균에서 하루 주기를 뺀 값입니다. 공휴일처럼 규칙에서 벗어난 부분은 잔차에 남습니다.</p>
+<div class="ctl" style="margin-top:16px;max-width:420px"><div><label for="dRange">분해 구간</label><select id="dRange"><option value="all" selected>전체 기간</option><option value="win">학습 + 예측 구간</option></select></div></div>
+<div class="main">
+<div class="card" style="background:var(--bg)"><svg id="dec" role="img" aria-label="원계열, 추세, 하루 주기, 요일 효과, 잔차 성분"></svg></div>
+<div class="card ro" style="background:var(--bg)">
+<div><div class="k">계절성 강도 (0~1)</div><div class="num" id="fs">–</div></div>
+<div><div class="k">추세 강도 (0~1)</div><div class="v" id="ft">–</div></div>
+<div><div class="k">하루 주기 진폭</div><div class="v" id="damp">–</div></div>
+<div><div class="k">일요일 효과 (평일 대비)</div><div class="v" id="sun">–</div></div>
+<div><div class="k">잔차가 가장 큰 날</div><div class="v" id="rmax">–</div><div class="note" id="rmaxN"></div></div>
+</div>
+</div>
+</div></section>
+
+<section class="band"><div class="in">
+<h2>기온이 수요를 얼마나 움직이나</h2>
+<p style="color:var(--mute);max-width:70ch">평일 하루의 평균 기온과 최대 수요. 20 °C 위에서는 냉방, 12 °C 아래에서는 난방 수요가 붙는 U자 모양이며, 구간별 선형회귀로 기울기를 추정했습니다.</p>
+<div class="two" style="align-items:start">
+<svg id="scatter" role="img" aria-label="일평균 기온과 일 최대 수요 산점도"></svg>
+<div>
+<div class="sens">
+<div><div class="num c" id="cs">–</div><span>냉방 민감도 GW/°C (20 °C 초과)</span></div>
+<div><div class="num h" id="hs">–</div><span>난방 민감도 GW/°C (12 °C 미만)</span></div>
+</div>
+<p class="note" style="font-size:15px;margin-top:16px">기온 예보 오차를 움직이면 기온을 입력으로 쓰는 다중회귀·STL+기온·XGBoost·LSTM·앙상블만 반응합니다. 계절 나이브, 홀트-윈터스, Chronos-Bolt는 과거 부하만 보므로 예보 오차에는 흔들리지 않지만, 폭염이나 한파가 갑자기 오면 늦게 따라갑니다.</p>
+<h3 style="margin:22px 0 0;font-size:17px">데이터 바꾸기</h3>
+<p class="note" style="font-size:15px">CSV 열: <code>시각,부하(GW 또는 MW),기온(°C)[,공휴일 0/1]</code>. 시각은 <code>2026-01-01 00:00</code> 형식, 1시간 간격, 최소 5주.</p>
+<div class="row">
+<input type="file" id="file" accept=".csv,text/csv">
+<button id="reset" type="button">표본 데이터로</button>
+<button id="copy" type="button">예측 결과 복사</button>
+</div>
+<p id="status" class="note" aria-live="polite"></p>
+</div>
+</div>
+</div></section>
+
+<section class="band" style="background:var(--panel)"><div class="in">
+<h2>모형 설명</h2>
+<div class="meth">
+<div class="card" style="background:var(--bg)"><h3>계절 나이브</h3><p>1주 전 같은 시각의 부하를 그대로 예측값으로 씁니다. <code>ŷ(t) = y(t−168)</code>. 모든 모형이 넘어야 할 기준선입니다.</p></div>
+<div class="card" style="background:var(--bg)"><h3>홀트-윈터스</h3><p>수준·감쇠 추세·168시간 계절성분을 지수평활로 갱신하는 가법 모형. α, γ는 학습 구간 후반의 1시간 앞 오차제곱합이 최소인 값을 격자 탐색합니다.</p></div>
+<div class="card" style="background:var(--bg)"><h3>다중회귀 (기온·달력)</h3><p>시각·요일 더미, 공휴일, 냉방도 <code>max(T−22,0)</code>와 제곱, 난방도 <code>max(10−T,0)</code>, 24·168시간 전 부하를 설명변수로 하는 릿지 회귀. 24시간 넘는 예측은 자기 예측값을 시차로 되먹입니다.</p></div>
+<div class="card" style="background:var(--bg)"><h3>STL + 기온</h3><p>168칸 주간 계절성분, 추세, 기온 효과를 번갈아 추정(backfitting)해 계절성분에서 냉·난방 부하를 걷어냅니다. 기온 효과는 시간대 4구간별 냉방도·난방도(제곱항은 표본 밖 폭염에서 튀어 뺐습니다)와 휴일 상호작용으로, 공휴일은 일요일 칸으로 보냅니다. 이상치는 bisquare 가중치로 배제합니다. 예측 = 계절성분 + 최근 24시간 추세 + 기온 효과 + φ<sup>h</sup>·마지막 잔차. 추세 평활은 LOESS 대신 168시간 이동평균으로 단순화했습니다.</p></div>
+<div class="card" style="background:var(--bg)"><h3>XGBoost</h3><p>XGBoost의 히스토그램 방식(2차 근사, L2 잎 정규화 λ=1, 최소 잎 가중치 5, 64구간)을 브라우저용으로 직접 구현했습니다. 트리 300개, 학습률 0.08, 깊이 5. 특징은 시각·요일·공휴일·기온·냉난방도·24·168시간 전 부하·전일 평균이며, 24시간 넘는 예측은 자기 예측값을 되먹입니다. 같은 설정의 xgboost(Python)와 학습 오차가 1% 안에서 일치함을 확인했습니다.</p></div>
+<div class="card" style="background:var(--bg)"><h3>LSTM</h3><p>TensorFlow.js로 브라우저에서 학습합니다. 직전 24시간의 시퀀스(24·168시간 전 부하, 기온, 냉난방도, 시각, 휴일·토요일 표시)를 LSTM 32개 단위와 은닉층 16개로 읽어 다음 시각의 전일 대비 변화량을 예측합니다. 30회 학습, Adam(0.01), 가중치 초기값을 고정해 같은 조건이면 같은 결과가 나옵니다. 학습에 수십 초가 걸리며 결과는 저장해 두고 다시 씁니다.</p></div>
+<div class="card" style="background:var(--bg)"><h3>Chronos-Bolt</h3><p>Amazon의 사전학습 시계열 파운데이션 모형(chronos-bolt-mini, 2,100만 파라미터)을 ONNX로 변환하고 int8로 양자화해 브라우저에서 실행합니다. 따로 학습하지 않고(제로샷) 학습 기간만큼의 과거 부하만 보고 예측하며, 기온과 달력은 쓰지 않습니다. 64시간씩 예측해 중앙값을 문맥에 이어 붙이며, 이 모형을 고르면 80% 예측구간(10~90% 분위)을 함께 그립니다.</p></div>
+<div class="card" style="background:var(--bg)"><h3>앙상블</h3><p>다중회귀·STL+기온·XGBoost·LSTM·Chronos-Bolt 예측의 단순 평균(계산이 끝난 모형만). 개별 모형의 오차가 서로 상쇄될 때 안정적입니다.</p></div>
+</div>
+<p class="note" style="margin-top:16px">지표: MAPE = 평균(|실제−예측| / 실제)×100, RMSE = √평균(오차²), MAE = 평균|오차|. 최대수요 오차 = 예측 최대값 − 실제 최대값.</p>
+</div></section>
+
+<footer class="band"><div class="in">합성 표본 데이터는 한국 여름·겨울 이중 피크를 흉내 낸 것이며 실제 계통 실적이 아닙니다. ERCOT 2025 데이터: 수요는 EIA-930(Catalyst Cooperative PUDL 정제), 기온은 ERA5(Open-Meteo) 4개 도시 인구가중 평균, 공휴일은 미국 연방 공휴일(대체일 포함). <a href="https://huggingface.co/datasets/Arimancy/ercot-hourly-demand-weather">Arimancy/ercot-hourly-demand-weather</a>에서 가져왔으며 CC BY 4.0입니다. 시각은 미국 중부 표준시(UTC−6) 고정, 구간 시작 시각 기준입니다. Chronos-Bolt: <a href="https://huggingface.co/amazon/chronos-bolt-mini">amazon/chronos-bolt-mini</a>(Apache 2.0)를 ONNX로 변환·int8 양자화. 실행: ONNX Runtime Web 1.20.1(MIT), TensorFlow.js 4.22.0(Apache 2.0). 모든 계산은 브라우저 안에서 이루어지며, 처음 실행할 때 Chronos 모형 22 MB를 내려받습니다.</div></footer>
+
+<script src="ml.js"></script>
+<script>
+{
+const $=i=>document.getElementById(i);
+const NAMES=['계절 나이브','홀트-윈터스','다중회귀','STL+기온','XGBoost','LSTM','Chronos-Bolt','앙상블'],EN=[2,3,4,5,6],ASYNC=[5,6];
+const HOL=['01-01','02-16','02-17','02-18','03-01','03-02','05-05','05-24','05-25','06-03','06-06','08-15','08-17','09-24','09-25','09-26','10-03','10-05','10-09','12-25'];
+let DID=0,D=null,R=null,sel=null,sample=null,up=null,ercot=null;
+const VAL=[{t:'합성 표본 2026',v:[5.23,6.81,2.70,2.23,3.66,2.94,5.08,2.61],w:[0,0,9,23.5,0,3,0,6.5],x:[12.2,12.6,6.1,3.5,7.2,5.3,12.7,4.9]},{t:'ERCOT 실측 2025',v:[6.77,11.37,3.47,3.75,3.16,2.89,5.36,2.93],w:[0,0,1.5,2,6,20,2,10.5],x:[16.8,33.5,7.3,8.6,7.9,7.3,14.6,6.5]}],VMAX=Math.max(...VAL.flatMap(g=>g.v));
+
+const pad=n=>String(n).padStart(2,'0');
+const ymd=ms=>{const d=new Date(ms);return`${d.getUTCFullYear()}-${pad(d.getUTCMonth()+1)}-${pad(d.getUTCDate())}`};
+const md=ms=>{const d=new Date(ms);return`${d.getUTCMonth()+1}/${d.getUTCDate()}`};
+const kdt=ms=>{const d=new Date(ms);return`${d.getUTCMonth()+1}월 ${d.getUTCDate()}일 ${d.getUTCHours()}시`};
+const ga=n=>{const c=n.charCodeAt(n.length-1);return c>=0xAC00&&c<=0xD7A3&&(c-0xAC00)%28?'이':'가'};
+const f1=v=>(Math.round(v*10)/10).toFixed(1);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+function rng(seed){let s=seed>>>0;return()=>{s=(s+0x6D2B79F5)>>>0;let t=s;t=Math.imul(t^t>>>15,t|1);t^=t+Math.imul(t^t>>>7,t|61);return((t^t>>>14)>>>0)/4294967296}}
+function finish(t,y,T,hol){
+  const hr=t.map(ms=>new Date(ms).getUTCHours()),dw=t.map(ms=>new Date(ms).getUTCDay());
+  return{t,y,T,hol,hr,dw,n:t.length,id:++DID};
+}
+function synth(){
+  const r=rng(20261221),g=()=>Math.sqrt(-2*Math.log(r()+1e-12))*Math.cos(2*Math.PI*r());
+  const prof=[.80,.77,.75,.74,.75,.79,.86,.94,1,1.04,1.06,1.05,.99,1.04,1.06,1.06,1.05,1.04,1.03,1.02,1,.97,.92,.86];
+  const t0=Date.UTC(2026,0,1),t=[],y=[],T=[],hol=[];let e=0,ln=0;
+  for(let i=0;i<365*24;i++){
+    const ms=t0+i*36e5,d=new Date(ms),h=d.getUTCHours(),w=d.getUTCDay(),doy=Math.floor(i/24);
+    e=.985*e+.33*g();
+    const tc=12.5-14.5*Math.cos(2*Math.PI*(doy-20)/365)+4.5*Math.cos(2*Math.PI*(h-15)/24)+e;
+    const hl=HOL.includes(ymd(ms).slice(5));
+    const k=Math.min(w===0?.8:w===6?.87:1,hl?.78:1);
+    const c=Math.max(tc-22,0),ht=Math.max(10-tc,0);
+    ln=.9*ln+.55*g();
+    t.push(ms);T.push(tc);hol.push(hl);y.push(prof[h]*k*(64+1.3*c+.06*c*c+.75*ht)+ln);
+  }
+  return finish(t,y,T,hol);
+}
+
+function solve(A,b){
+  const n=b.length;A=A.map(r=>r.slice());b=b.slice();
+  for(let c=0;c<n;c++){
+    let p=c;for(let r=c+1;r<n;r++)if(Math.abs(A[r][c])>Math.abs(A[p][c]))p=r;
+    [A[c],A[p]]=[A[p],A[c]];[b[c],b[p]]=[b[p],b[c]];
+    const v=A[c][c]||1e-12;
+    for(let r=c+1;r<n;r++){const k=A[r][c]/v;if(!k)continue;for(let j=c;j<n;j++)A[r][j]-=k*A[c][j];b[r]-=k*b[c]}
+  }
+  const x=Array(n).fill(0);
+  for(let c=n-1;c>=0;c--){let s=b[c];for(let j=c+1;j<n;j++)s-=A[c][j]*x[j];x[c]=s/(A[c][c]||1e-12)}
+  return x;
+}
+function ols(X,y,lam){
+  const k=X[0].length,A=Array.from({length:k},()=>Array(k).fill(0)),b=Array(k).fill(0);
+  X.forEach((x,i)=>{for(let p=0;p<k;p++){if(!x[p])continue;b[p]+=x[p]*y[i];for(let q=0;q<k;q++)A[p][q]+=x[p]*x[q]}});
+  for(let p=1;p<k;p++)A[p][p]+=lam;
+  return solve(A,b);
+}
+function feat(i,arr,T){
+  const x=Array(36).fill(0);x[0]=1;
+  if(D.hr[i])x[D.hr[i]]=1;if(D.dw[i])x[23+D.dw[i]]=1;
+  x[30]=D.hol[i]?1:0;
+  const c=Math.max(T[i]-22,0),h=Math.max(10-T[i],0);
+  x[31]=c;x[32]=c*c;x[33]=h;x[34]=arr[i-24];x[35]=arr[i-168];
+  return x;
+}
+function regress(s,H,W,T){
+  const a=Math.max(168,s-W*168),X=[],Y=[];
+  for(let i=a;i<s;i++){X.push(feat(i,D.y,T));Y.push(D.y[i])}
+  const b=ols(X,Y,1e-2),arr=D.y.slice(0,s),f=[];
+  for(let i=s;i<s+H;i++){const x=feat(i,arr,T);const v=x.reduce((p,xi,j)=>p+xi*b[j],0);arr[i]=v;f.push(v)}
+  return f;
+}
+function hw(y,a,g,H){
+  const m=168,n=y.length,phi=.95,bt=.01,mean=v=>v.reduce((p,q)=>p+q,0)/v.length;
+  let L=mean(y.slice(0,m)),B=(mean(y.slice(m,2*m))-L)/m,sse=0;
+  const S=y.slice(0,m).map(v=>v-L);
+  for(let i=m;i<n;i++){
+    const j=i%m,e=y[i]-(L+phi*B+S[j]);if(i>=n/2)sse+=e*e;
+    const L0=L;L=a*(y[i]-S[j])+(1-a)*(L+phi*B);B=bt*(L-L0)+(1-bt)*phi*B;S[j]=g*(y[i]-L)+(1-g)*S[j];
+  }
+  const f=[];let dp=0;
+  for(let h=1;h<=H;h++){dp+=phi**h;f.push(L+dp*B+S[(n+h-1)%m])}
+  return{f,sse};
+}
+function holt(s,H,W){
+  const y=D.y.slice(s-W*168,s);let best=null;
+  for(const a of[.05,.15,.3])for(const g of[.1,.3,.5]){const r=hw(y,a,g,H);if(!best||r.sse<best.sse)best=r}
+  return best.f;
+}
+function stlf(s,H,W,T){
+  const a=s-W*168,y=D.y.slice(a,s),n=y.length,off=i=>D.hol[i]||D.dw[i]===0,slot=i=>(off(i)?0:D.dw[i])*24+D.hr[i];
+  const ma=v=>{const cs=[0];for(const q of v)cs.push(cs.at(-1)+q);return v.map((_,i)=>{const lo=Math.max(0,i-84),hi=Math.min(n,i+84);return(cs[hi]-cs[lo])/(hi-lo)})};
+  const fx=i=>{const c=Math.max(T[i]-22,0),h=Math.max(10-T[i],0),hr=D.hr[i],g=hr<7?0:hr<13?1:hr<19?2:3,o=off(i)?1:0,x=Array(11).fill(0);
+    x[0]=1;x[1+g*2]=c;x[2+g*2]=h;x[9]=o*c;x[10]=o*h;return x};
+  const dot=(x,b)=>x.reduce((p,q,j)=>p+q*b[j],0),X=y.map((_,i)=>fx(a+i));
+  let w=Array(n).fill(1),Tr=Array(n).fill(y.reduce((p,q)=>p+q,0)/n),Tm=Array(n).fill(0),S=[],sw=[],b=[];
+  for(let o=0;o<3;o++){
+    for(let it=0;it<3;it++){
+      const num=Array(168).fill(0),den=Array(168).fill(0);
+      for(let i=0;i<n;i++){const k=slot(a+i),rw=w[i]*.9**((n-1-i)/168);num[k]+=rw*(y[i]-Tr[i]-Tm[i]);den[k]+=rw}
+      sw=num.map((v,k)=>den[k]?v/den[k]:0);const mu=sw.reduce((p,q)=>p+q,0)/168;sw=sw.map(v=>v-mu);
+      S=y.map((_,i)=>sw[slot(a+i)]);
+      const Xw=[],Aw=[];X.forEach((x,i)=>{if(w[i]>0){Xw.push(x);Aw.push(y[i]-S[i])}});
+      b=ols(Xw,Aw,1e-3);Tm=X.map(x=>dot(x,b)-b[0]);
+      Tr=ma(y.map((v,i)=>v-S[i]-Tm[i]));
+    }
+    const R=y.map((v,i)=>v-S[i]-Tr[i]-Tm[i]),h=6*R.map(Math.abs).sort((p,q)=>p-q)[n>>1]||1;
+    w=R.map(r=>{const u=Math.abs(r)/h;return u<1?(1-u*u)**2:0});
+  }
+  const e=y.map((v,i)=>v-S[i]-Tr[i]-Tm[i]),base=Tr.slice(-24).reduce((p,q)=>p+q,0)/Math.min(24,n);
+  let nu=0,de=0;for(let i=1;i<n;i++){nu+=e[i]*e[i-1];de+=e[i-1]**2}
+  const phi=de?Math.min(.99,nu/de):0,f=[];
+  for(let k=1;k<=H;k++){const i=s+k-1;f.push(sw[slot(i)]+base+dot(fx(i),b)-b[0]+phi**k*e[n-1])}
+  return f;
+}
+function metrics(a,f){
+  let ape=0,se=0,ae=0;
+  a.forEach((v,i)=>{const e=v-f[i];ape+=Math.abs(e)/v;se+=e*e;ae+=Math.abs(e)});
+  const n=a.length,am=Math.max(...a),fm=Math.max(...f);
+  return{mape:ape/n*100,rmse:Math.sqrt(se/n),mae:ae/n,pk:fm-am,pkI:f.indexOf(fm)};
+}
+
+// ---- XGBoost: 시각·요일·공휴일·기온·냉난방도·과거 부하로 부하 자체를 학습 ----
+const xcache=new Map(),lcache=new Map(),ccache=new Map();
+function xfeat(i,arr,T){let m=0;for(let k=i-47;k<=i-24;k++)m+=arr[k];return[D.hr[i],D.dw[i],D.hol[i]?1:0,T[i],Math.max(T[i]-22,0),Math.max(10-T[i],0),arr[i-24],arr[i-168],m/24]}
+function xgbF(s,H,W,T){
+  const key=`${D.id}|${s}|${W}`;let m=xcache.get(key);
+  if(!m){const X=[],Y=[];for(let i=Math.max(192,s-W*168);i<s;i++){X.push(xfeat(i,D.y,D.T));Y.push(D.y[i])}
+    m=ML.xgbFit(X,Y,{rounds:300,eta:.08,depth:5,lambda:1,minChild:5,bins:64});if(xcache.size>20)xcache.clear();xcache.set(key,m)}
+  const arr=D.y.slice(0,s),f=[];
+  for(let i=s;i<s+H;i++){const v=ML.xgbPredict(m,xfeat(i,arr,T));arr[i]=v;f.push(v)}
+  return f;
+}
+// ---- LSTM: 24시간 시퀀스 → 다음 시각의 전일 대비 변화량 ----
+function lnorm(s,W){const a=Math.max(192,s-W*168),y=D.y.slice(a,s),T=D.T.slice(a,s),mu=v=>v.reduce((p,q)=>p+q,0)/v.length,sd=(v,m)=>Math.sqrt(v.reduce((p,q)=>p+(q-m)**2,0)/v.length)||1;const ym=mu(y),tm=mu(T);return{a,ym,ys:sd(y,ym),tm,ts:sd(T,tm)}}
+function lseq(t,arr,T,z){const q=[];for(let u=t-23;u<=t;u++){const h=D.hr[u]/24*2*Math.PI;q.push([(arr[u-24]-z.ym)/z.ys,(arr[u-168]-z.ym)/z.ys,(T[u]-z.tm)/z.ts,Math.sin(h),Math.cos(h),(D.hol[u]||D.dw[u]===0)?1:0,D.dw[u]===6?1:0,Math.max(T[u]-22,0)/5,Math.max(10-T[u],0)/5])}return q}
+function lstmF(m,z,s,H,T){
+  const arr=D.y.slice(0,s),f=[];
+  for(let b=s;b<s+H;b+=24){const e=Math.min(s+H,b+24),sq=[];for(let t=b;t<e;t++)sq.push(lseq(t,arr,T,z));
+    ML.lstmPredict(m,sq).forEach((d,j)=>{const t=b+j,v=arr[t-24]+d*z.ys;arr[t]=v;f.push(v)})}
+  return f;
+}
+async function lstmTrain(r){
+  const z=lnorm(r.s,r.W),X=[],Y=[];
+  for(let t=z.a;t<r.s;t++){X.push(lseq(t,D.y,D.T,z));Y.push((D.y[t]-D.y[t-24])/z.ys)}
+  const m=await ML.lstmFit(X,Y,{units:32,epochs:30,batch:64,lr:.01,onEpoch:(e,n)=>{if(r===R)mlNote(`LSTM 학습 중 ${e}/${n}회`)}});
+  return{m,z};
+}
+function chronosKey(r){return`${D.id}|${r.s}|${r.W}|${r.H}`}
+function mlNote(t){$('mlst').textContent=t}
+let want=null,busy=false;
+async function loop(){
+  busy=true;
+  while(want){
+    const r=want;want=null;
+    if(!r.fs[6]&&!r.err6){
+      try{
+        if(!ML.chronosReady())await ML.chronosLoad((g,t)=>mlNote(`Chronos-Bolt 모형 내려받는 중 ${(g/1e6).toFixed(1)}${t?' / '+(t/1e6).toFixed(1):''} MB`));
+        if(r===R)mlNote('Chronos-Bolt 예측 중');
+        const k=chronosKey(r);let q=ccache.get(k);
+        if(!q){q=await ML.chronosPredict(D.y.slice(Math.max(0,r.s-r.W*168),r.s),r.H);ccache.set(k,q)}
+        if(r===R){R.fs[6]=q[4];R.cq=q;finalize()}
+      }catch(e){if(r===R){R.err6='Chronos-Bolt를 불러오지 못했습니다: '+e.message;finalize()}}
+    }
+    if(want)continue;
+    if(!r.fs[5]&&!r.err5){
+      try{
+        const k=`${D.id}|${r.s}|${r.W}`;let L=lcache.get(k);
+        if(!L){L=await lstmTrain(r);lcache.set(k,L);if(lcache.size>6){const[o]=lcache.keys();lcache.get(o).m.dispose();lcache.delete(o)}}
+        if(r===R){R.fs[5]=lstmF(L.m,L.z,r.s,r.H,r.T);finalize()}
+      }catch(e){if(r===R){R.err5='LSTM을 학습하지 못했습니다: '+e.message;finalize()}}
+    }
+  }
+  busy=false;
+  if(R&&R.fs.every((f,k)=>f||k===7||R['err'+k]))mlNote(R.err5||R.err6||'');
+}
+
+function run(){
+  if(!D)return;
+  const H=+$('horizon').value,W=+$('weeks').value,dT=+$('dT').value;
+  $('dTv').textContent=(dT>0?'+':'')+dT+' °C';
+  const lo=Math.max(W*168,336),hi=D.n-H;
+  const ms=Date.parse($('start').value+'T00:00:00Z');
+  let s=isNaN(ms)?lo:D.t.findIndex(v=>v>=ms);if(s<0)s=hi;
+  s=Math.min(Math.max(s,lo),hi);
+  $('start').min=ymd(D.t[lo]);$('start').max=ymd(D.t[hi]);
+  const T=D.T.slice();for(let i=s;i<s+H;i++)T[i]+=dT;
+  const act=D.y.slice(s,s+H);
+  const fs=[act.map((_,k)=>D.y[s+k-168]),holt(s,H,W),regress(s,H,W,T),stlf(s,H,W,T),xgbF(s,H,W,T),null,null,null];
+  const L=lcache.get(`${D.id}|${s}|${W}`);if(L&&window.tf)fs[5]=lstmF(L.m,L.z,s,H,T);
+  const q=ccache.get(`${D.id}|${s}|${W}|${H}`);if(q)fs[6]=q[4];
+  R={s,H,W,T,act,fs,cq:q||null};
+  finalize();
+  if(ASYNC.some(k=>!fs[k])){mlNote('딥러닝 모형 준비 중');want=R;if(!busy)loop()}else mlNote('');
+}
+function finalize(){
+  const av=EN.filter(k=>R.fs[k]);
+  R.fs[7]=R.act.map((_,j)=>av.reduce((p,k)=>p+R.fs[k][j],0)/av.length);
+  R.ms=R.fs.map(f=>f?metrics(R.act,f):null);
+  R.bi=R.ms.reduce((b,m,i)=>m&&(b<0||m.mape<R.ms[b].mape)?i:b,-1);
+  if(sel===null||sel>7)sel=R.bi;
+  render();
+}
+
+function scaleY(vals){const lo=Math.min(...vals),hi=Math.max(...vals),p=(hi-lo)*.08||1;return[lo-p,hi+p]}
+function ticks(lo,hi,n){const st=[1,2,5,10,20,50,100,200,500,1000].find(v=>(hi-lo)/v<=n)||1000,o=[];for(let v=Math.ceil(lo/st)*st;v<=hi;v+=st)o.push(v);return o}
+const path=(pts)=>pts.map((p,i)=>(i?'L':'M')+p[0].toFixed(1)+' '+p[1].toFixed(1)).join('');
+
+function drawMain(){
+  const svg=$('chart');if(!R)return;
+  const W=svg.clientWidth,Hh=svg.clientHeight,l=40,r=92,t=12,b=26;
+  const ctx=Math.min(48,R.s),c0=R.s-ctx,c1=R.s+R.H-1;
+  const pre=D.y.slice(c0,R.s);
+  const [ylo,yhi]=scaleY([...pre,...R.act,...R.fs.filter(Boolean).flat()]);
+  const X=i=>l+(i-c0)/(c1-c0)*(W-l-r),Y=v=>t+(yhi-v)/(yhi-ylo)*(Hh-t-b);
+  let g=`<rect x="${X(R.s)}" y="${t}" width="${X(c1)-X(R.s)}" height="${Hh-t-b}" fill="var(--bg)" opacity=".7"/>`;
+  for(const v of ticks(ylo,yhi,5))g+=`<line x1="${l}" x2="${W-r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${l-6}" y="${Y(v)+4}" text-anchor="end">${v}</text>`;
+  g+=`<text x="${l-6}" y="${t-2}" text-anchor="end">GW</text>`;
+  const step=R.H+ctx>120?Math.ceil((R.H+ctx)/24/7)*24:24;
+  let last=-1e9;
+  for(let i=c0;i<=c1;i++)if(D.hr[i]===0&&(i-c0)%step<24){const x=X(i);if(x-last<40)continue;last=x;g+=`<line x1="${x}" x2="${x}" y1="${Hh-b}" y2="${Hh-b+4}" stroke="var(--mute)"/><text x="${x}" y="${Hh-6}" text-anchor="middle">${md(D.t[i])}</text>`}
+  g+=`<line x1="${X(R.s)}" x2="${X(R.s)}" y1="${t}" y2="${Hh-b}" stroke="var(--mute)" stroke-dasharray="3 3"/><text x="${X(R.s)+5}" y="${t+12}" text-anchor="start">예측 시작</text>`;
+  if(sel===6&&R.cq){const up=R.cq[8].map((v,j)=>[X(R.s+j),Y(v)]),dn=R.cq[0].map((v,j)=>[X(R.s+j),Y(v)]).reverse();g+=`<path d="${path(up.concat(dn))}Z" fill="var(--acc)" opacity=".16"/><text x="${up[Math.floor(up.length/2)][0]}" y="${Math.min(...up.map(p=>p[1]))-6}" text-anchor="middle" style="fill:var(--acc)">80% 예측구간</text>`}
+  R.fs.forEach((f,k)=>{if(f&&k!==sel)g+=`<path d="${path(f.map((v,j)=>[X(R.s+j),Y(v)]))}" fill="none" stroke="var(--faint)" stroke-width="1.2"/>`});
+  const actPts=[...pre,...R.act].map((v,j)=>[X(c0+j),Y(v)]);
+  g+=`<path d="${path(actPts)}" fill="none" stroke="var(--ink)" stroke-width="2"/>`;
+  if(!R.fs[sel]){g+=`<text x="${W-r+6}" y="${actPts.at(-1)[1]+4}" style="fill:var(--ink);font-weight:700">실제</text>`;svg.innerHTML=g;return}
+  const fp=R.fs[sel].map((v,j)=>[X(R.s+j),Y(v)]);
+  g+=`<path d="${path(fp)}" fill="none" stroke="var(--acc)" stroke-width="2.4"/>`;
+  let ya=actPts.at(-1)[1],yf=fp.at(-1)[1];
+  if(Math.abs(ya-yf)<15){const m=(ya+yf)/2,d=ya<yf?-8:8;ya=m+d;yf=m-d}
+  g+=`<text x="${W-r+6}" y="${ya+4}" style="fill:var(--ink);font-weight:700">실제</text><text x="${W-r+6}" y="${yf+4}" style="fill:var(--acc);font-weight:700">${NAMES[sel]}</text>`;
+  const m=R.ms[sel],pi=R.s+m.pkI;
+  g+=`<circle cx="${X(pi)}" cy="${Y(R.fs[sel][m.pkI])}" r="4.5" fill="var(--acc)" stroke="var(--bg)" stroke-width="2"/>`;
+  svg.innerHTML=g;
+}
+function drawMult(){
+  if(!R)return;
+  const [ylo,yhi]=scaleY([...R.act,...R.fs.filter(Boolean).flat()]);
+  document.querySelectorAll('#mult svg').forEach((svg,k)=>{
+    if(!R.fs[k]){svg.innerHTML='';return}
+    const W=svg.clientWidth,Hh=svg.clientHeight,X=j=>j/(R.H-1)*W,Y=v=>4+(yhi-v)/(yhi-ylo)*(Hh-8);
+    svg.innerHTML=`<path d="${path(R.act.map((v,j)=>[X(j),Y(v)]))}" fill="none" stroke="var(--ink)" stroke-width="1.6"/><path d="${path(R.fs[k].map((v,j)=>[X(j),Y(v)]))}" fill="none" stroke="var(--acc)" stroke-width="1.6"/>`;
+  });
+}
+function drawScatter(){
+  const svg=$('scatter');if(!D)return;
+  const days=[];
+  for(let i=0;i+24<=D.n;i+=24){
+    if(D.dw[i]===0||D.dw[i]===6||D.hol[i])continue;
+    let s=0,m=-1e9;for(let k=i;k<i+24;k++){s+=D.T[k];m=Math.max(m,D.y[k])}
+    days.push([s/24,m]);
+  }
+  if(days.length<10){svg.innerHTML='';return}
+  const b=ols(days.map(([x])=>[1,Math.max(x-20,0),Math.max(12-x,0)]),days.map(d=>d[1]),1e-6);
+  $('cs').textContent='+'+f1(b[1]);$('hs').textContent='+'+f1(b[2]);
+  const W=svg.clientWidth,Hh=svg.clientHeight,l=40,r=12,t=14,bb=30;
+  const xs=days.map(d=>d[0]),[xlo,xhi]=[Math.min(...xs)-1,Math.max(...xs)+1],[ylo,yhi]=scaleY(days.map(d=>d[1]));
+  const X=v=>l+(v-xlo)/(xhi-xlo)*(W-l-r),Y=v=>t+(yhi-v)/(yhi-ylo)*(Hh-t-bb);
+  let g='';
+  for(const v of ticks(ylo,yhi,5))g+=`<line x1="${l}" x2="${W-r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${l-6}" y="${Y(v)+4}" text-anchor="end">${v}</text>`;
+  for(const v of ticks(xlo,xhi,7))g+=`<text x="${X(v)}" y="${Hh-10}" text-anchor="middle">${v}°</text>`;
+  g+=`<text x="${l-6}" y="${t-4}" text-anchor="end">GW</text><text x="${W-r}" y="${Hh-bb-6}" text-anchor="end">평균 기온 °C</text>`;
+  const tr=R?[D.t[R.s]-0,D.t[R.s+R.H-1]]:[0,0];
+  g+=days.map(([x,y])=>`<circle cx="${X(x).toFixed(1)}" cy="${Y(y).toFixed(1)}" r="3" fill="var(--ink)" opacity=".35"/>`).join('');
+  const fit=[];for(let x=xlo;x<=xhi;x+=.25)fit.push([X(x),Y(b[0]+b[1]*Math.max(x-20,0)+b[2]*Math.max(12-x,0))]);
+  g+=`<path d="${path(fit.filter(p=>p[0]>=X(16)))}" fill="none" stroke="var(--acc)" stroke-width="2.5"/><path d="${path(fit.filter(p=>p[0]<=X(16)))}" fill="none" stroke="var(--warm)" stroke-width="2.5"/>`;
+  g+=`<text x="${X(xhi)-4}" y="${fit.at(-1)[1]-10}" text-anchor="end" style="fill:var(--acc);font-weight:700">냉방</text><text x="${X(xlo)+4}" y="${fit[0][1]-10}" style="fill:var(--warm);font-weight:700">난방</text>`;
+  svg.innerHTML=g;
+}
+
+
+function decomp(a,b){
+  const y=D.y.slice(a,b),n=y.length,cs=[0];
+  for(const v of y)cs.push(cs.at(-1)+v);
+  const tr=y.map((_,i)=>{const lo=Math.max(0,i-84),hi=Math.min(n,i+84);return(cs[hi]-cs[lo])/(hi-lo)});
+  const sw=Array(168).fill(0),cw=Array(168).fill(0);
+  y.forEach((v,i)=>{const k=D.dw[a+i]*24+D.hr[a+i];sw[k]+=v-tr[i];cw[k]++});
+  for(let k=0;k<168;k++)sw[k]=cw[k]?sw[k]/cw[k]:0;
+  const mu=sw.reduce((p,q)=>p+q,0)/168;for(let k=0;k<168;k++)sw[k]-=mu;
+  const dh=Array.from({length:24},(_,h)=>{let s=0;for(let d=0;d<7;d++)s+=sw[d*24+h];return s/7});
+  const dl=y.map((_,i)=>dh[D.hr[a+i]]),wk=y.map((_,i)=>sw[D.dw[a+i]*24+D.hr[a+i]]-dl[i]);
+  const rs=y.map((v,i)=>v-tr[i]-dl[i]-wk[i]);
+  const vr=v=>{const m=v.reduce((p,q)=>p+q,0)/v.length;return v.reduce((p,q)=>p+(q-m)**2,0)/v.length};
+  const Fs=Math.max(0,1-vr(rs)/vr(rs.map((r,i)=>r+dl[i]+wk[i]))),Ft=Math.max(0,1-vr(rs)/vr(rs.map((r,i)=>r+tr[i])));
+  let sun=0,ns=0,wd=0,nw=0;for(let k=0;k<168;k++){const d=Math.floor(k/24);if(d===0){sun+=sw[k];ns++}else if(d<6){wd+=sw[k];nw++}}
+  let rd=null;for(let i=96;i+24<=n-96;i+=24){let s=0;for(let k=i;k<i+24;k++)s+=rs[k];s/=24;if(!rd||Math.abs(s)>Math.abs(rd.v))rd={i:a+i,v:s}}
+  return{a,y,tr,dl,wk,rs,Fs,Ft,amp:Math.max(...dh)-Math.min(...dh),sun:sun/ns-wd/nw,rd};
+}
+function drawDec(){
+  const svg=$('dec');if(!D||!R)return;
+  const win=$('dRange').value==='win',a=win?Math.max(0,R.s-+$('weeks').value*168):0,b=win?R.s+R.H:D.n;
+  const z=decomp(a,b),n=z.y.length;
+  $('fs').textContent=z.Fs.toFixed(2);$('ft').textContent=z.Ft.toFixed(2);
+  $('damp').textContent=f1(z.amp)+' GW';$('sun').textContent=(z.sun>=0?'+':'')+f1(z.sun)+' GW';
+  if(!z.rd)z.rd={i:a,v:0};
+  $('rmax').textContent=`${md(D.t[z.rd.i])} · ${z.rd.v>=0?'+':''}${f1(z.rd.v)} GW`;
+  $('rmaxN').textContent=D.hol[z.rd.i]?'공휴일: 달력 규칙이 놓친 수요 감소입니다.':'일평균 잔차 기준. 날씨 급변이나 특수일일 가능성이 큽니다.';
+  $('decH').textContent=`계절분해 · ${ymd(D.t[a])} ~ ${ymd(D.t[b-1])}`;
+  const W=svg.clientWidth,Hh=svg.clientHeight,l=8,r=8,bt=22,rows=[['원계열',z.y,'var(--ink)'],['추세',z.tr,'var(--acc)'],['하루 주기',z.dl,'var(--ink)'],['요일 효과',z.wk,'var(--ink)'],['잔차',z.rs,'var(--mute)']];
+  const rh=(Hh-bt)/rows.length,px=Math.max(1,Math.floor(W-l-r)),per=n/px;
+  const X=i=>l+i/(n-1)*(W-l-r);
+  let g='';
+  rows.forEach(([nm,v,c],k)=>{
+    const top=k*rh+4,h=rh-22,lo=Math.min(...v),hi=Math.max(...v),Y=q=>top+18+(hi-q)/(hi-lo||1)*h;
+    const pts=[];
+    if(per<=1)v.forEach((q,i)=>pts.push([X(i),Y(q)]));
+    else for(let p=0;p<px;p++){const s=Math.floor(p*per),e=Math.min(n,Math.floor((p+1)*per));if(e<=s)continue;let mn=1e9,mx=-1e9;for(let i=s;i<e;i++){mn=Math.min(mn,v[i]);mx=Math.max(mx,v[i])}const x=X(s);pts.push([x,Y(mx)],[x,Y(mn)])}
+    if(lo<0&&hi>0)g+=`<line x1="${l}" x2="${W-r}" y1="${Y(0)}" y2="${Y(0)}" stroke="var(--line)"/>`;
+    g+=`<path d="${path(pts)}" fill="none" stroke="${c}" stroke-width="${per>1?1:1.4}"/>`;
+    g+=`<text x="${l}" y="${top+10}" style="fill:var(--ink);font-weight:700">${nm}</text><text x="${W-r}" y="${top+10}" text-anchor="end">${f1(lo)} ~ ${f1(hi)} GW</text>`;
+  });
+  if(win){const x=X(R.s-a);g+=`<line x1="${x}" x2="${x}" y1="0" y2="${Hh-bt}" stroke="var(--mute)" stroke-dasharray="3 3"/>`}
+  let last=-1e9;
+  for(let i=0;i<n;i++){const d=new Date(D.t[a+i]);const lab=n>24*60?(d.getUTCDate()===1&&d.getUTCHours()===0?`${d.getUTCMonth()+1}월`:''):(d.getUTCHours()===0&&d.getUTCDay()===1?md(D.t[a+i]):'');if(!lab)continue;const x=X(i);if(x-last<36)continue;last=x;g+=`<text x="${x}" y="${Hh-6}" text-anchor="middle">${lab}</text>`}
+  svg.innerHTML=g;
+}
+function render(){
+  const {ms,bi,fs,s,H,act}=R;
+  $('tog').innerHTML=NAMES.map((n,k)=>`<button type="button" data-k="${k}" aria-pressed="${k===sel}">${n}${fs[k]?'':' …'}</button>`).join('');
+  const pend=k=>R['err'+k]?'실패':'계산 중';
+  $('mult').innerHTML=NAMES.map((n,k)=>`<div class="card${k===sel?' on':''}" data-k="${k}" tabindex="0" role="button" aria-label="${n} 강조"><h3>${n}</h3><div class="m">${ms[k]?f1(ms[k].mape)+'<small style="font-size:15px"> % MAPE</small>':'<small style="font-size:16px;color:var(--mute)">'+pend(k)+'</small>'}</div><svg></svg></div>`).join('');
+  const b=ms[bi],pf=fs[bi][b.pkI],am=Math.max(...act),ai=act.indexOf(am);
+  $('peak').textContent=f1(pf)+' GW';
+  $('peakT').textContent=kdt(D.t[s+b.pkI])+' 예상';
+  $('apeak').textContent=`${f1(am)} GW · ${kdt(D.t[s+ai])}`;
+  $('best').textContent=`${NAMES[bi]} · MAPE ${f1(b.mape)}%`;
+  const nv=ms[0].mape,gain=nv-b.mape;
+  const per=H===24?'하루':H===72?'3일':'1주';
+  $('lead').textContent=bi===0
+    ? `${md(D.t[s])}부터 ${per} 동안은 1주 전 부하를 그대로 쓴 기준선이 가장 정확했습니다. 지난주와 날씨·달력이 비슷했다는 뜻입니다.`
+    : `${md(D.t[s])}부터 ${per} 동안 ${NAMES[bi]}${ga(NAMES[bi])} 기준선(계절 나이브)보다 MAPE를 ${f1(gain)}%p 낮췄습니다. 최대수요 예측 오차는 ${b.pk>=0?'+':''}${f1(b.pk)} GW입니다.`;
+  const mx=Math.max(...ms.filter(Boolean).map(m=>m.mape));
+  $('bars').innerHTML=ms.map((m,k)=>`<div class="bar${k===bi?' best':''}"><span>${NAMES[k]}</span>${m?`<i style="width:${m.mape/mx*100}%"></i><b>${f1(m.mape)}%</b>`:`<em style="font-size:14px;color:var(--mute)">${pend(k)}</em><b></b>`}</div>`).join('');
+  $('tbl').tBodies[0].innerHTML=ms.map((m,k)=>m?`<tr class="${k===bi?'best':''}"><td>${NAMES[k]}</td><td>${f1(m.mape)}</td><td>${f1(m.rmse)}</td><td>${f1(m.mae)}</td><td>${m.pk>=0?'+':''}${f1(m.pk)}</td></tr>`:`<tr><td>${NAMES[k]}</td><td colspan="4" style="text-align:center;color:var(--mute)">${pend(k)}</td></tr>`).join('');
+  const he=Array(24).fill(0),hc=Array(24).fill(0),fsel=fs[sel]||fs[bi];
+  act.forEach((v,j)=>{const h=D.hr[s+j];he[h]+=Math.abs(v-fsel[j])/v*100;hc[h]++});
+  const hv=he.map((v,h)=>hc[h]?v/hc[h]:0),hm=Math.max(...hv)||1,hk=hv.indexOf(hm);
+  $('hrs').innerHTML=hv.map((v,h)=>`<i class="${h===hk?'pk':''}" style="height:${Math.max(v/hm*100,1)}%" title="${h}시 ${f1(v)}%"></i>`).join('');
+  $('hrsH').textContent=`시간대별 오차 · ${NAMES[fs[sel]?sel:bi]} (최대 ${hk}시, ${f1(hm)}%)`;
+  drawMain();drawMult();drawScatter();drawDec();
+}
+
+function setSel(k){sel=k;render()}
+document.addEventListener('click',e=>{const el=e.target.closest('[data-k]');if(el)setSel(+el.dataset.k)});
+document.addEventListener('keydown',e=>{const el=e.target.closest?.('#mult [data-k]');if(el&&(e.key==='Enter'||e.key===' ')){e.preventDefault();setSel(+el.dataset.k)}});
+['start','horizon','weeks','dT'].forEach(id=>{$(id).addEventListener('input',run);$(id).addEventListener('change',run)});
+
+function parseCSV(txt){
+  const t=[],y=[],T=[],hol=[];
+  for(const line of txt.split(/\r?\n/)){
+    const c=line.split(/[,;\t]/).map(v=>v.trim().replace(/^"|"$/g,''));
+    const m=c[0]&&c[0].match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[ T](\d{1,2}))?/);
+    if(!m)continue;
+    const L=parseFloat(c[1]),tc=parseFloat(c[2]);
+    if(!isFinite(L)||!isFinite(tc))continue;
+    t.push(Date.UTC(+m[1],m[2]-1,+m[3],+(m[4]||0)));y.push(L);T.push(tc);
+    hol.push(c[3]?/^(1|y|true|공휴일)$/i.test(c[3]):HOL.includes(`${pad(+m[2])}-${pad(+m[3])}`));
+  }
+  const o=t.map((_,i)=>i).sort((a,b)=>t[a]-t[b]);
+  const tt=o.map(i=>t[i]);
+  for(let i=1;i<tt.length;i++)if(tt[i]-tt[i-1]!==36e5)throw new Error(`${ymd(tt[i-1])} 부근에서 1시간 간격이 끊깁니다. 빠진 시각을 채워 주세요.`);
+  if(tt.length<5*168)throw new Error(`행이 ${tt.length}개입니다. 최소 ${5*168}시간(5주)이 필요합니다.`);
+  let yy=o.map(i=>y[i]);const unit=Math.max(...yy)>1000?'MW':'GW';
+  if(unit==='MW')yy=yy.map(v=>v/1000);
+  return{d:finish(tt,yy,o.map(i=>T[i]),o.map(i=>hol[i])),unit};
+}
+$('file').addEventListener('change',async e=>{
+  const f=e.target.files[0];if(!f)return;
+  try{const{d,unit}=parseCSV(await f.text());D=up=d;const o=$('src').querySelector('[value=file]');o.disabled=false;$('src').value='file';
+    $('status').textContent=`${f.name}: ${d.n.toLocaleString()}시간 (${ymd(d.t[0])} ~ ${ymd(d.t[d.n-1])})을 불러왔습니다.${unit==='MW'?' MW 단위를 GW로 바꿨습니다.':''}`;
+    const s=Math.max(+$('weeks').value*168,336);$('start').value=ymd(D.t[Math.min(s+168*2,D.n-+$('horizon').value)]);run();
+  }catch(err){$('status').textContent='불러오지 못했습니다: '+err.message}
+});
+async function useSrc(){
+  const v=$('src').value;
+  if(v==='ercot'){
+    $('status').textContent='ERCOT 데이터를 불러오는 중입니다.';
+    try{
+      if(!ercot){const r=await fetch('ercot_2025.csv');if(!r.ok)throw new Error('HTTP '+r.status);ercot=parseCSV(await r.text()).d}
+      D=ercot;$('start').value='2025-08-11';
+      $('status').textContent='ERCOT 2025 실측 8,760시간을 불러왔습니다. 부하는 GW, 시각은 미국 중부 표준시(UTC−6) 고정입니다.';
+    }catch(err){$('status').textContent='ERCOT 데이터를 불러오지 못했습니다: '+err.message;$('src').value='sample';D=sample}
+  }else if(v==='file'&&up){D=up}
+  else{$('src').value='sample';D=sample;$('start').value='2026-08-10'}
+  run();
+}
+$('src').addEventListener('change',useSrc);
+$('val').innerHTML=VAL.map(g=>{const b=g.v.indexOf(Math.min(...g.v));return`<div class="card"><h3 style="margin:0;font-size:17px">${g.t}</h3><div class="bars">${g.v.map((x,k)=>`<div class="bar${k===b?' best':''}"><span>${NAMES[k]}</span><i style="width:${x/VMAX*100}%"></i><b>${x.toFixed(2)}%</b></div>`).join('')}</div><p class="note">1위 주 수(동점은 나눠 셈): ${NAMES.map((n,k)=>g.w[k]?`${n} ${g.w[k]}`:'').filter(Boolean).join(' · ')}<br>최악의 주: ${NAMES.map((n,k)=>`${n} ${g.x[k]}%`).join(' · ')}</p></div>`}).join('');
+$('reset').addEventListener('click',()=>{D=sample;$('src').value='sample';$('file').value='';$('start').value='2026-08-10';$('status').textContent='표본 데이터로 돌아왔습니다.';run()});
+$('copy').addEventListener('click',async()=>{
+  if(!R)return;
+  const rows=['시각,실제_GW,'+NAMES.join(',')];
+  R.act.forEach((v,j)=>{const d=new Date(D.t[R.s+j]);rows.push(`${ymd(D.t[R.s+j])} ${pad(d.getUTCHours())}:00,${v.toFixed(2)},${R.fs.map(f=>f?f[j].toFixed(2):'').join(',')}`)});
+  try{await navigator.clipboard.writeText(rows.join('\n'));$('status').textContent=`예측 결과 ${R.H}행을 CSV로 복사했습니다.`}
+  catch{$('status').textContent='이 화면에서는 클립보드 복사가 막혀 있습니다.'}
+});
+
+sample=synth();D=sample;run();
+const ro=new ResizeObserver(()=>{drawMain();drawMult();drawScatter();drawDec()});
+ro.observe($('chart'));ro.observe($('scatter'));ro.observe($('dec'));
+$('dRange').addEventListener('change',drawDec);
+}
+</script>
+<script>
+{
+  let ev=null;const b=document.getElementById('install');
+  addEventListener('beforeinstallprompt',e=>{e.preventDefault();ev=e;b.hidden=false});
+  b.addEventListener('click',async()=>{if(!ev)return;ev.prompt();await ev.userChoice;ev=null;b.hidden=true});
+  addEventListener('appinstalled',()=>{b.hidden=true});
+  try{if('serviceWorker' in navigator&&(location.protocol==='https:'||location.hostname==='localhost')&&!self.claude)navigator.serviceWorker.register('sw.js').catch(()=>{})}catch(e){}
+}
+</script>
+<script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input,textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
+</body>
+</html>
