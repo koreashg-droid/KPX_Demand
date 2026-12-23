@@ -2,6 +2,8 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>전력수요 예측모형 연구</title>
 <meta name="claude:search" content="전력수요 예측모형을 비교 연구하는 대화형 도구입니다. 시간별 전력 부하와 기온 데이터로 계절 나이브, 홀트-윈터스, 기온·달력 다중회귀, STL+기온, XGBoost, LSTM, Chronos-Bolt 파운데이션 모형, 앙상블을 학습시키고 MAPE·RMSE·MAE로 정확도를 비교하고, 부하를 추세·하루 주기·요일 효과·잔차로 계절분해합니다. 합성 표본과 미국 ERCOT 2025년 실측 데이터 중에서 고르거나 CSV를 올리고, 예측 시작일·예측 기간·학습 기간·기온 예보 오차를 바꿔 실험합니다. 42주 실측 검증 결과도 함께 보여 줍니다. 짙은 남색 머리띠와 흰 패널, 마젠타 강조색의 연구 포스터 형식입니다.">

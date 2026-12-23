@@ -74,14 +74,64 @@ function csvRows(text){
   if(cell!==''||row.length){row.push(cell);rows.push(row)}
   return rows.filter(r=>r.some(c=>c.trim()!==''));
 }
-let xlsxP=null;
-function loadXLSX(){return xlsxP||(xlsxP=new Promise((ok,no)=>{const s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';s.onload=()=>ok(self.XLSX);s.onerror=()=>{xlsxP=null;no(new Error('엑셀 읽기 라이브러리를 불러오지 못했습니다. CSV로 저장해 올려 주세요.'))};document.head.appendChild(s)}))}
+// ---------- 엑셀(xlsx) 읽기: 외부 라이브러리 없이 브라우저 내장 압축 해제로 직접 읽음 ----------
+const MAXU=300e6;
+async function unzip(buf){
+  const u8=new Uint8Array(buf),dv=new DataView(buf);
+  let e=u8.length-22;while(e>=0&&dv.getUint32(e,true)!==0x06054b50)e--;
+  if(e<0)throw new Error('xlsx 파일 형식이 아닙니다. 엑셀에서 xlsx나 CSV로 다시 저장해 주세요.');
+  const n=dv.getUint16(e+10,true),files={};let p=dv.getUint32(e+16,true);
+  for(let i=0;i<n&&p+46<=u8.length;i++){
+    if(dv.getUint32(p,true)!==0x02014b50)break;
+    const meth=dv.getUint16(p+10,true),csz=dv.getUint32(p+20,true),usz=dv.getUint32(p+24,true),nl=dv.getUint16(p+28,true),xl=dv.getUint16(p+30,true),cl=dv.getUint16(p+32,true),off=dv.getUint32(p+42,true);
+    if(usz>MAXU)throw new Error('파일 안의 시트가 너무 큽니다(300 MB 초과)');
+    files[new TextDecoder().decode(u8.subarray(p+46,p+46+nl))]={meth,csz,off};p+=46+nl+xl+cl;
+  }
+  return async name=>{
+    const f=files[name];if(!f)return null;
+    const s=f.off+30+dv.getUint16(f.off+26,true)+dv.getUint16(f.off+28,true),data=u8.subarray(s,s+f.csz);
+    if(f.meth===0)return new TextDecoder().decode(data);
+    if(f.meth!==8)throw new Error('지원하지 않는 압축 방식입니다');
+    return new TextDecoder().decode(await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+  };
+}
+const unx=s=>s.replace(/&(lt|gt|amp|quot|apos|#x[0-9a-f]+|#\d+);/gi,(m,k)=>k[0]==='#'?String.fromCodePoint(k[1]==='x'||k[1]==='X'?parseInt(k.slice(2),16):+k.slice(1)):{lt:'<',gt:'>',amp:'&',quot:'"',apos:"'"}[k.toLowerCase()]);
+const attr=(s,k)=>{const m=s.match(new RegExp('(?:^|\\s)'+k+'="([^"]*)"'));return m?unx(m[1]):null};
+const txt=x=>[...x.replace(/<rPh\b[\s\S]*?<\/rPh>/g,'').matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g)].map(m=>unx(m[1])).join('');
+const colIx=r=>{let n=0;for(const ch of r.replace(/\d+$/,''))n=n*26+ch.charCodeAt(0)-64;return n-1};
+function serial(v,time){const ms=Math.round((v-25569)*864e5/6e4)*6e4,t=new Date(ms).toISOString();return time?t.slice(0,10)+' '+t.slice(11,16):t.slice(0,10)}
+async function readXLSX(buf,fname){
+  const get=await unzip(buf),wb=await get('xl/workbook.xml');if(!wb)throw new Error('엑셀 통합문서를 찾지 못했습니다');
+  const rels=await get('xl/_rels/workbook.xml.rels')||'',rmap={};
+  for(const m of rels.matchAll(/<Relationship\b([^>]*)\/?>/g))rmap[attr(m[1],'Id')]=attr(m[1],'Target');
+  const ss=[],sx=await get('xl/sharedStrings.xml');if(sx)for(const m of sx.matchAll(/<si>([\s\S]*?)<\/si>/g))ss.push(txt(m[1]));
+  // 날짜 서식 찾기
+  const st=await get('xl/styles.xml')||'',custom={},xf=[];
+  for(const m of st.matchAll(/<numFmt\b([^>]*)\/?>/g))custom[attr(m[1],'numFmtId')]=attr(m[1],'formatCode')||'';
+  const cx=st.match(/<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/);if(cx)for(const m of cx[1].matchAll(/<xf\b([^>]*?)\/?>/g))xf.push(+attr(m[1],'numFmtId')||0);
+  const fmt=s=>{const id=xf[s];if(id===undefined)return 0;if((id>=14&&id<=17)||id===22)return id===22?2:1;if(id>=18&&id<=21||id>=45&&id<=47)return 3;const c=(custom[id]||'').replace(/"[^"]*"|\[[^\]]*\]|\\./g,'');return/[yd]/i.test(c)?(/h/i.test(c)?2:1):/h/i.test(c)?3:0};
+  const out=[];
+  for(const m of wb.matchAll(/<sheet\b([^>]*)\/?>/g)){
+    const name=attr(m[1],'name'),t=rmap[attr(m[1],'r:id')];if(!t)continue;
+    const x=await get(t.startsWith('/')?t.slice(1):'xl/'+t.replace(/^\.\//,''));if(!x)continue;
+    const rows=[];
+    for(const r of x.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)){
+      const row=[];
+      for(const c of r[1].matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)){
+        const a=c[1],body=c[2]||'',ty=attr(a,'t'),ref=attr(a,'r'),i=ref?colIx(ref):row.length,vm=body.match(/<v>([\s\S]*?)<\/v>/);let v='';
+        if(ty==='s')v=vm?ss[+vm[1]]??'':'';else if(ty==='inlineStr')v=txt(body);else if(vm){v=unx(vm[1]);if(ty!=='str'&&ty!=='b'&&ty!=='e'){const f=fmt(+attr(a,'s')||0);if(f&&isFinite(+v))v=f===3?String(Math.round((+v%1)*24)):serial(+v,f===2||+v%1>1e-6)}}
+        while(row.length<i)row.push('');row[i]=String(v);
+      }
+      rows.push(row);
+    }
+    if(rows.length>1)out.push({name:`${fname} · ${name}`,rows});
+  }
+  return out;
+}
 DATA.readFile=async function(file){
   const buf=await file.arrayBuffer();
-  if(/\.(xlsx|xlsm|xls)$/i.test(file.name)){
-    const X=await loadXLSX(),wb=X.read(buf,{type:'array',cellDates:true});
-    return wb.SheetNames.map(n=>({name:`${file.name} · ${n}`,rows:X.utils.sheet_to_json(wb.Sheets[n],{header:1,raw:false,dateNF:'yyyy-mm-dd hh:mm',defval:''}).map(r=>r.map(c=>String(c??'')))})).filter(s=>s.rows.length>1);
-  }
+  if(/\.xls$/i.test(file.name))throw new Error(`${file.name}: 예전 엑셀(xls) 형식은 읽지 않습니다. 엑셀에서 xlsx나 CSV로 다시 저장해 주세요.`);
+  if(/\.(xlsx|xlsm)$/i.test(file.name))return readXLSX(buf,file.name);
   let text;try{text=new TextDecoder('utf-8',{fatal:true}).decode(buf)}catch{text=new TextDecoder('euc-kr').decode(buf)}
   return[{name:file.name,rows:csvRows(text.replace(/^\uFEFF/,''))}];
 };

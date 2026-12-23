@@ -1,0 +1,29 @@
+# 비밀 값: 절대 올리지 않음
+.env
+.env.*
+*.key
+*.pem
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+credentials*.json
+secrets*.json
+*service*key*.txt
+*.serviceKey
+
+# 실제 전력·기온 자료: 브라우저에서만 쓰고 저장소에는 올리지 않음
+data/
+private/
+*.xlsx
+*.xlsm
+*.xls
+
+# 기타
+.DS_Store
+Thumbs.db
+__pycache__/
+*.pyc
+.venv/
+venv/
+node_modules/

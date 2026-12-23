@@ -5,7 +5,7 @@
 | 시간별 예측모형 연구 | https://koreashg-droid.github.io/KPX_Demand/ | 8개 모형(Holt-Winters, STL, XGBoost, LSTM, Chronos-Bolt 등) 시간별 예측·검증 |
 | 월간·연간 전력수요 전망 | https://koreashg-droid.github.io/KPX_Demand/outlook/ | 주차별 최대전력·월평균 전망, 최근 5개년 실적표, 과거 추이, 2개년 연중 주별 전망 |
 
-두 앱 모두 브라우저 안에서만 계산하며 올린 자료는 밖으로 보내지 않습니다. 휴대폰·PC에서 "앱으로 설치"하면 오프라인에서도 열립니다.
+두 앱 모두 브라우저 안에서만 계산하며 올린 자료는 밖으로 보내지 않습니다. 보안 장치와 권장 설정은 [SECURITY.md](SECURITY.md)를 보세요. 휴대폰·PC에서 "앱으로 설치"하면 오프라인에서도 열립니다.
 
 ## 월간·연간 전망 앱 (`outlook/`)
 - 입력: 시간별 또는 일별 시장수요(총수요 선택), 8개 도시 기온(ASOS 파일 그대로 가능), 습도·풍속(선택). CSV·TSV·XLSX, 여러 파일을 날짜로 합침.

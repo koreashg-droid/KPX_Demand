@@ -2,6 +2,8 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>월간·연간 전력수요 전망</title>
 <meta name="claude:search" content="전력수요 월간 전망과 연간 주별 전망에 들어갈 분석 결과를 만드는 도구. 자료를 올리면 주차별 최대전력과 월평균 전력을 여러 모형(Reg-ARIMA, NNAR, 랜덤 포레스트, XGBoost, 혼합 모형)과 과거 기온 시나리오로 예측하고, 최근 5개년 실적 표와 월별·연도별 추이, 기온 민감도, 최대수요 발생시각 변화를 보여준다. 남색 머리띠와 자홍색 강조의 보고서형 화면.">
@@ -251,10 +253,11 @@ footer a{color:#fff}
 <section class="band" id="data"><div class="in">
 <h2>자료 입력</h2>
 <p class="lede">CSV, TSV, 엑셀 파일을 여러 개 함께 올리면 날짜로 합칩니다. 시간별 자료는 일평균·일최대·발생시각으로, 여러 도시 기온은 가중 평균으로 바꿉니다. 열의 역할은 이름으로 추정하니 틀리면 고쳐 주세요.</p>
-<div class="drop" id="drop"><p>파일을 여기에 끌어 놓거나 고르세요</p><input type="file" id="files" multiple accept=".csv,.tsv,.txt,.xlsx,.xls"></div>
+<div class="drop" id="drop"><p>파일을 여기에 끌어 놓거나 고르세요</p><input type="file" id="files" multiple accept=".csv,.tsv,.txt,.xlsx,.xlsm"></div>
 <div id="maps"></div>
 <div id="wbox" hidden><h3 style="margin-top:14px">도시별 기온 가중치</h3><p class="note">비워 두면 1(동일 가중). 지역 수요 비중 등으로 바꿀 수 있습니다.</p><div class="wt" id="wts"></div></div>
-<div class="row" style="margin-top:14px"><button class="pri" id="apply" disabled>이 자료로 바꾸기</button><button id="smp">합성 표본으로 되돌리기</button></div>
+<div class="row" style="margin-top:14px"><button class="pri" id="apply" disabled>이 자료로 바꾸기</button><button id="smp">합성 표본으로 되돌리기</button><label class="chk" for="keep"><input type="checkbox" id="keep">이 브라우저에 자료 기억하기</label><button id="wipe">저장된 자료 지우기</button></div>
+<p class="note">기억하기를 켜면 올린 자료가 이 기기 브라우저에만 저장되어 다음에 다시 올리지 않아도 됩니다. 공용 PC에서는 끄고, 다 쓴 뒤 지우세요. 자료는 어떤 서버로도 보내지 않습니다.</p>
 <p id="mlog" class="note"></p>
 <div class="two">
  <div class="card"><h3>공휴일 추가·제외</h3><p class="note">한 줄에 하나: <code>2027-05-03 임시공휴일</code> 은 추가, <code>-2027-05-03</code> 은 제외. 2000~2030년 법정 공휴일·대체휴일·선거일은 이미 들어 있습니다.</p><textarea id="holx" aria-label="공휴일 추가 제외 목록"></textarea></div>
@@ -306,7 +309,8 @@ const addM=(mk,k)=>{let y=+mk.slice(0,4),m=+mk.slice(5,7)+k;while(m>12){m-=12;y+
 const D=864e5,ds=DATA.ds,dn=DATA.dn,dow=n=>((n+4)%7+7)%7;
 
 // ---------- 자료 보관 ----------
-function save(){try{localStorage.setItem('outlook-data-v1',JSON.stringify(DS))}catch{}}
+function save(){try{if($('keep').checked&&DS.label!=='합성 표본')localStorage.setItem('outlook-data-v1',JSON.stringify(DS))}catch{}}
+function wipe(){try{localStorage.removeItem('outlook-data-v1')}catch{}}
 function load(){try{const s=localStorage.getItem('outlook-data-v1');if(s){const o=JSON.parse(s);const fix=a=>a.forEach(r=>{for(const k in r)if(r[k]===null)r[k]=NaN});fix(o.days);fix(o.temps);return o}}catch{}return null}
 function useData(o,keep){
   DS=o;if(!keep)save();
@@ -608,7 +612,9 @@ $('apply').onclick=()=>{
   $('mlog').innerHTML=o.log.map(esc).join('<br>')+`<br>합친 결과: 수요 ${o.days.length.toLocaleString()}일(일평균·일최대 모두 있는 날 ${fixed.toLocaleString()}일), 기온 ${o.temps.length.toLocaleString()}일${o.cities.length?`, 기온 지점 ${o.cities.length}곳`:''}`;
   specs=[];drawMaps();useData(o);
 };
-$('smp').onclick=()=>{try{localStorage.removeItem('outlook-data-v1')}catch{};useData(DATA.sample(sampleEnd()),true)};
+$('smp').onclick=()=>{wipe();useData(DATA.sample(sampleEnd()),true)};
+$('wipe').onclick=e=>{wipe();e.target.textContent='지웠습니다';setTimeout(()=>e.target.textContent='저장된 자료 지우기',1600)};
+$('keep').addEventListener('change',()=>{try{localStorage.setItem('outlook-keep',$('keep').checked?'1':'0')}catch{}if($('keep').checked)save();else wipe()});
 function sampleEnd(){const t=new Date();t.setDate(t.getDate()-1);return`${t.getFullYear()}-${String(t.getMonth()+1).padStart(2,'0')}-${String(t.getDate()).padStart(2,'0')}`}
 
 // ---------- 조작 ----------
@@ -626,7 +632,8 @@ $('mods').innerHTML=NAMES.map((n,i)=>`<div class="card" style="background:var(--
 const ro=new ResizeObserver(()=>{if(R)render();else trend()});ro.observe($('wkc'));
 
 // 시작
-const saved=load();
+try{$('keep').checked=localStorage.getItem('outlook-keep')==='1'}catch{}
+const saved=$('keep').checked?load():(wipe(),null);
 useData(saved||DATA.sample(sampleEnd()),!!saved||true);
 }
 </script>
